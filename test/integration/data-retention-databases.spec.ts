@@ -42,7 +42,12 @@ if (process.env.ESCALATED_TEST_POSTGRES_URL)
 if (process.env.ESCALATED_TEST_MYSQL_URL)
   databases.push([
     'MySQL',
-    { type: 'mysql', url: process.env.ESCALATED_TEST_MYSQL_URL, dropSchema: true },
+    {
+      type: 'mysql',
+      url: process.env.ESCALATED_TEST_MYSQL_URL,
+      extra: { allowPublicKeyRetrieval: true },
+      dropSchema: true,
+    },
   ]);
 
 const DAY = 86_400_000;
