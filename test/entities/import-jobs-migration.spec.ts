@@ -13,7 +13,14 @@ if (process.env.ESCALATED_TEST_POSTGRES_URL)
     { type: 'postgres', url: process.env.ESCALATED_TEST_POSTGRES_URL },
   ]);
 if (process.env.ESCALATED_TEST_MYSQL_URL)
-  databases.push(['MySQL', { type: 'mysql', url: process.env.ESCALATED_TEST_MYSQL_URL }]);
+  databases.push([
+    'MySQL',
+    {
+      type: 'mysql',
+      url: process.env.ESCALATED_TEST_MYSQL_URL,
+      extra: { allowPublicKeyRetrieval: true },
+    },
+  ]);
 
 describe.each(databases)('import jobs migration on %s', (_name, options) => {
   it('creates the job and source map tables, and rolls back', async () => {

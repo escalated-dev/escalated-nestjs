@@ -69,7 +69,12 @@ describe('configurable ticket access over HTTP', () => {
       database: process.env.ESCALATED_TEST_POSTGRES_URL
         ? { type: 'postgres', url: process.env.ESCALATED_TEST_POSTGRES_URL, dropSchema: true }
         : process.env.ESCALATED_TEST_MYSQL_URL
-          ? { type: 'mysql', url: process.env.ESCALATED_TEST_MYSQL_URL, dropSchema: true }
+          ? {
+              type: 'mysql',
+              url: process.env.ESCALATED_TEST_MYSQL_URL,
+              extra: { allowPublicKeyRetrieval: true },
+              dropSchema: true,
+            }
           : undefined,
       host: { controllers: [AccessApi], providers: [ApiTokenGuard] },
       escalated: {

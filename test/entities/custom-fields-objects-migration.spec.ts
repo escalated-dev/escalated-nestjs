@@ -13,7 +13,14 @@ if (process.env.ESCALATED_TEST_POSTGRES_URL)
     { type: 'postgres', url: process.env.ESCALATED_TEST_POSTGRES_URL },
   ]);
 if (process.env.ESCALATED_TEST_MYSQL_URL)
-  databases.push(['MySQL', { type: 'mysql', url: process.env.ESCALATED_TEST_MYSQL_URL }]);
+  databases.push([
+    'MySQL',
+    {
+      type: 'mysql',
+      url: process.env.ESCALATED_TEST_MYSQL_URL,
+      extra: { allowPublicKeyRetrieval: true },
+    },
+  ]);
 
 describe.each(databases)('custom fields and objects migration on %s', (_name, options) => {
   it('adds the definition columns, creates the object tables, and rolls back', async () => {
