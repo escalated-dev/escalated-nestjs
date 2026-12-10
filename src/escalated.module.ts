@@ -179,6 +179,14 @@ import { AdminKnowledgeBaseController } from './controllers/admin/knowledge-base
 import { TwoFactorController } from './controllers/two-factor.controller';
 import { SsoController } from './controllers/sso.controller';
 import { SsoSettingsController } from './controllers/admin/sso-settings.controller';
+import { McpSettingsController } from './controllers/admin/mcp-settings.controller';
+import { McpConnectionController } from './controllers/agent/mcp-connection.controller';
+import { McpController } from './mcp/mcp.controller';
+import { McpEndpointGuard } from './mcp/mcp-endpoint.guard';
+import { McpServer } from './mcp/mcp-server';
+import { McpSettings } from './mcp/mcp-settings';
+import { McpToolDeps } from './mcp/mcp-tools';
+import { TicketPresenter } from './mcp/ticket-presenter';
 import { SsoService } from './services/sso.service';
 import { SsoMessageIdsService } from './services/sso-message-ids.service';
 import { TwoFactorGate, TwoFactorRedirectFilter } from './access/two-factor-gate';
@@ -349,6 +357,11 @@ const services = [
   AgentService,
   RoleService,
   ApiTokenService,
+  McpSettings,
+  TicketPresenter,
+  McpToolDeps,
+  McpServer,
+  McpEndpointGuard,
   SideConversationService,
   SatisfactionRatingService,
   TwoFactorService,
@@ -408,6 +421,9 @@ const controllers = [
   TwoFactorController,
   SsoController,
   SsoSettingsController,
+  McpSettingsController,
+  McpConnectionController,
+  McpController,
   AdminAutomationController,
   AdminWorkflowController,
   AdminReportExportController,

@@ -17,10 +17,11 @@ import { clearFlashCookie, flashCookie, readFlash, type FlashState } from './fla
 import { InertiaBack, InertiaPage, InertiaRedirect } from './inertia';
 import { isInertiaRequest, requestUrl, sameOriginReferer } from './request';
 import { defaultRootView } from './root-view';
-import { escalatedRoutes, ESCALATED_UI_PREFIX } from './routes';
+import { escalatedRoutes, ESCALATED_UI_PREFIX, routeUrl } from './routes';
 import type { InertiaPageObject } from './ui-options';
 import { embedProp, isEmbeddedRequest, resolveEmbed } from './embed';
 import { adminNavigation } from './admin-navigation';
+import { McpSettings } from '../mcp/mcp-settings';
 
 /** A response the Inertia filter writes out as-is. */
 export interface InertiaReply {
@@ -228,6 +229,14 @@ export class InertiaResponder {
     // The agent panel's own data (ADR 2026-11-05-agent-panel-data), for agents only.
     if (isAgent && user) Object.assign(shared.escalated as object, await this.agentPanel(user.id));
 
+    // The agent's "Connect an AI assistant" page, linked from the agent rail
+    // while an admin has MCP turned on.
+    if (isAgent && user && (await this.mcpEnabled())) {
+      (shared.escalated as Record<string, unknown>).mcp_connect_url = routeUrl(
+        'escalated.agent.mcp.index',
+      );
+    }
+
     (shared.escalated as Record<string, unknown>).plugins = await this.plugins(request, isAdmin);
     (shared.escalated as Record<string, unknown>).two_factor_required = await this.mustEnrol(
       user,
@@ -250,6 +259,14 @@ export class InertiaResponder {
 
     const extra = this.ui.share ? await this.ui.share(request) : {};
     return { ...shared, ...(extra ?? {}) };
+  }
+
+  private async mcpEnabled(): Promise<boolean> {
+    try {
+      return await this.moduleRef.get(McpSettings, { strict: false }).enabled();
+    } catch {
+      return false;
+    }
   }
 
   /** `agent_status`, `agent_statuses` and, while the feed is on, `notifications`. */
