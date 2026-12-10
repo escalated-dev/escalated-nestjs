@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import type { UserId } from '../../config/user-id-column';
 import { MailerService } from '@nestjs-modules/mailer';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../../config/escalated.config';
 import { buildMessageId, buildReplyTo } from './message-id';
@@ -7,10 +8,12 @@ import {
   renderReplyPosted,
   renderSignupInvite,
   renderTicketNotification,
+  renderAgentReplyRejected,
   type RenderedEmail,
   type TicketNotificationKind,
 } from './email-templates';
 import type { MailRecipient } from './ticket-mail-recipients.service';
+import { AgentReplyAddresses } from './agent-reply-addresses.service';
 
 interface SendTicketCreatedInput {
   to: string;
@@ -36,6 +39,8 @@ export interface SendTicketNotificationInput {
     subject: string;
     description?: string;
     priority?: string;
+    /** Staff who are the requester keep the ticket's Reply-To. */
+    requesterId?: UserId | null;
   };
   /** For `reply`. */
   reply?: {
@@ -73,6 +78,7 @@ export class EmailService {
     @Optional() private readonly mailer: MailerService | undefined,
     @Inject(ESCALATED_OPTIONS)
     private readonly options: EscalatedModuleOptions,
+    @Optional() private readonly agentReplies?: AgentReplyAddresses,
   ) {}
 
   private get mailConfigured(): boolean {
@@ -132,15 +138,27 @@ export class EmailService {
   }
 
   /**
-   * The signed Reply-To for a message about `ticketId`. Every message goes to
-   * one recipient, given here so the address can be bound to who received it
-   * (an agent's reply by email); today it is the ticket's address for all.
+   * The signed Reply-To for a message about `ticket`. Every message goes to
+   * one recipient: while agent replies by email are on, a staff member who is
+   * not the requester gets an address bound to them
+   * (reply+{ticket}.a{user}.{mac}@domain); everyone else, and everyone while
+   * the option is off, gets the ticket's address.
    */
-  private replyToFor(ticketId: number, _recipient?: MailRecipient): string | undefined {
+  private async replyToFor(
+    ticket: { id: number; requesterId?: UserId | null },
+    recipient?: MailRecipient,
+  ): Promise<{ address: string; agent: boolean } | undefined> {
     const domain = this.inboundDomain();
     const secret = this.inboundSecret();
     if (!domain || !secret) return undefined;
-    return buildReplyTo(ticketId, secret, domain);
+    const agent = (await this.agentReplies?.addressFor(ticket, recipient)) ?? null;
+    if (agent) return { address: agent, agent: true };
+    return { address: buildReplyTo(ticket.id, secret, domain), agent: false };
+  }
+
+  /** Whether notifications start with the "reply above this line" marker. */
+  private async markerEnabled(): Promise<boolean> {
+    return (await this.agentReplies?.markerEnabled()) ?? false;
   }
 
   /** A ticket's contact as a recipient: a guest, known only by email. */
@@ -174,13 +192,14 @@ export class EmailService {
       appName: this.appName(),
       appUrl: this.options.appUrl,
       guestAccessToken: input.guestAccessToken,
+      marker: await this.markerEnabled(),
     });
     const headers = this.threadingHeaders(input.ticket.id, null);
-    const replyTo = this.replyToFor(
-      input.ticket.id,
+    const replyTo = await this.replyToFor(
+      input.ticket,
       this.contactRecipient(input.to, input.contact),
     );
-    await this.dispatch(input.to, rendered, headers, replyTo);
+    await this.dispatch(input.to, rendered, headers, replyTo?.address);
   }
 
   async sendReplyPosted(input: SendReplyPostedInput): Promise<void> {
@@ -192,15 +211,16 @@ export class EmailService {
       appName: this.appName(),
       appUrl: this.options.appUrl,
       guestAccessToken: input.guestAccessToken,
+      marker: await this.markerEnabled(),
     });
     const domain = this.inboundDomain();
     const inReplyTo = domain ? buildMessageId(input.ticket.id, null, domain) : undefined;
     const headers = this.threadingHeaders(input.ticket.id, input.reply.id, inReplyTo);
-    const replyTo = this.replyToFor(
-      input.ticket.id,
+    const replyTo = await this.replyToFor(
+      input.ticket,
       this.contactRecipient(input.to, input.contact),
     );
-    await this.dispatch(input.to, rendered, headers, replyTo);
+    await this.dispatch(input.to, rendered, headers, replyTo?.address);
   }
 
   /**
@@ -213,6 +233,7 @@ export class EmailService {
    */
   async sendTicketNotification(input: SendTicketNotificationInput): Promise<void> {
     if (!this.mailConfigured) return;
+    const replyTo = await this.replyToFor(input.ticket, input.recipient);
     const rendered = renderTicketNotification({
       kind: input.kind,
       ticket: input.ticket,
@@ -221,6 +242,8 @@ export class EmailService {
       status: input.status,
       appName: this.appName(),
       url: input.url,
+      marker: await this.markerEnabled(),
+      agentReplyHint: replyTo?.agent === true,
     });
     const domain = this.inboundDomain();
     const root = domain ? buildMessageId(input.ticket.id, null, domain) : undefined;
@@ -239,8 +262,30 @@ export class EmailService {
       }
     }
     if (input.kind !== 'reply') headers['Auto-Submitted'] = 'auto-generated';
-    const replyTo = this.replyToFor(input.ticket.id, input.recipient);
-    await this.dispatch(input.recipient.email, rendered, headers, replyTo);
+    await this.dispatch(input.recipient.email, rendered, headers, replyTo?.address);
+  }
+
+  /**
+   * Tells a staff member that their emailed reply did not post, and why. Sent
+   * only to the address stored for them (never the From of the rejected
+   * message), marked `Auto-Submitted: auto-generated` so an out-of-office
+   * responder does not answer it, and with no signed Reply-To, so replying to
+   * it cannot post on a ticket.
+   */
+  async sendAgentReplyRejected(input: {
+    to: string;
+    reference: string;
+    reason: string;
+    url: string | null;
+  }): Promise<void> {
+    if (!this.mailConfigured) return;
+    const rendered = renderAgentReplyRejected({
+      reference: input.reference,
+      reason: input.reason,
+      url: input.url,
+      appName: this.appName(),
+    });
+    await this.dispatch(input.to, rendered, { 'Auto-Submitted': 'auto-generated' });
   }
 
   async sendSignupInvite(input: SendSignupInviteInput): Promise<void> {

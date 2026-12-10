@@ -216,6 +216,7 @@ export class TicketMailListener {
             subject: ticket.subject,
             description: ticket.description,
             priority: ticket.priority,
+            requesterId: ticket.requesterId ?? null,
           },
           url: await this.ticketUrl(ticket, recipient),
           ...extra,
