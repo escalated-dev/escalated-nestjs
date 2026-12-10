@@ -26,6 +26,7 @@
 - **Plugins** -- `@escalated-dev/plugin-sdk` plugins registered in the module run in-process, with Admin > Plugins, plugin pages, endpoints and webhooks (see [docs/plugins.md](plugins.md))
 - **Real-time Broadcasting** -- Socket.IO gateway for live updates (opt-in)
 - **Capacity Management** -- Per-agent ticket limits with real-time tracking
+- **MCP server** -- Agents connect their own AI assistant (Claude Code, Claude Desktop, Cursor, VS Code) to work tickets as themselves; off by default (see [docs/mcp.md](mcp.md))
 - **Skill-based Routing** -- Assign tickets based on agent skills and availability
 - **CSAT Ratings** -- Post-resolution satisfaction surveys with token-based submission
 - **2FA (TOTP)** -- Two-factor authentication for agents via `otplib`

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrading
+- Register the `McpServer1793836800000` migration (exported from the package) and run it before upgrading: the `ApiToken` and `Reply` entities read the two nullable columns it adds, `escalated_api_tokens.kind` and `escalated_replies.metadata`. It changes nothing else. The MCP server is off by default, so nothing else changes until an admin turns it on.
+
+### Added
+- **MCP server** (docs/mcp.md). Agents connect their own AI assistant to `POST /escalated/api/v1/mcp` with a token they make on the new "AI assistants" page (`/escalated/agent/ai-assistants`). Seven tools (`list_tickets`, `get_ticket`, `search_knowledge_base`, `list_canned_responses`, `add_internal_note`, `reply_to_customer`, `update_ticket`) run as the agent, with the agent's ticket visibility and permissions, through the same services as the screens. Admin > Settings > MCP server (`mcp_enabled`, `mcp_allow_customer_replies`, `mcp_allow_ticket_updates`) with the new `mcp` module options as the fallback. The tokens (kind `mcp`) work only on that endpoint. `ReplyService.create()` takes an optional fourth argument, `{ metadata }`; replies and notes written through MCP carry `{ source: 'mcp' }`.
+
 ## [1.2.16] - 2026-11-25
 
 ### Upgrading
