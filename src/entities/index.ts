@@ -53,3 +53,5 @@ export { PluginStoreRecord } from './plugin-store-record.entity';
 export { TicketRead } from './ticket-read.entity';
 export { CustomerPresence } from './customer-presence.entity';
 export { AgentNotification } from './agent-notification.entity';
+export { AiConnection } from './ai-connection.entity';
+export { AiRequest } from './ai-request.entity';

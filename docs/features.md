@@ -24,6 +24,7 @@
 - **Workflow Engine** -- Admin-configured rules fire on ticket/reply events (conditions + actions: assign, tag, set priority/status/department, insert canned reply, etc.); evaluation logs per execution
 - **Access control** -- Roles & permissions, two-factor authentication and single sign-on (SAML, OAuth 2 / OIDC, JWT) as install-level switches (`access.rolesPermissions`, `access.twoFactor`, `access.sso`), enforced on every admin and agent route when on and hidden when off (see [docs/access-control.md](access-control.md))
 - **Plugins** -- `@escalated-dev/plugin-sdk` plugins registered in the module run in-process, with Admin > Plugins, plugin pages, endpoints and webhooks (see [docs/plugins.md](plugins.md))
+- **AI assist** -- Suggest reply, Summarize and Rewrite for agents through a provider you connect (OpenAI-compatible or Anthropic, bring your own key); off by default (see [docs/ai-assist.md](ai-assist.md))
 - **Real-time Broadcasting** -- Socket.IO gateway for live updates (opt-in)
 - **Capacity Management** -- Per-agent ticket limits with real-time tracking
 - **Skill-based Routing** -- Assign tickets based on agent skills and availability

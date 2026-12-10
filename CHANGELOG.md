@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrading
+- AI assist adds the `AiAssist1793750400000` migration (two new tables, `escalated_ai_connections` and `escalated_ai_requests`, under the DataSource's `entityPrefix`). It changes no existing table. AI assist is off until an admin adds a connection and turns it on, so an upgraded install behaves as before.
+
+### Added
+- **AI assist** (docs/ai-assist.md): Suggest reply, Summarize and Rewrite on the agent ticket page through a provider connection an admin adds under Admin > Settings > AI assist (`openai_compatible` for OpenAI, OpenRouter, Gemini, Mistral, Groq, DeepSeek, xAI, Azure OpenAI, Ollama or LM Studio; `anthropic` for Anthropic). The same settings keys, routes, payloads and `ai` prop as escalated-laravel. API keys are encrypted with `ai.secret` (or `ESCALATED_AI_SECRET`, then the two-factor and guest secrets) and never sent back to the browser. Off by default: while off the AI routes answer 404 and nothing is sent anywhere. New `ai` module options are the fallback for each admin setting.
+
 ## [1.2.16] - 2026-11-25
 
 ### Upgrading

@@ -204,6 +204,16 @@ import { WidgetScriptController } from './controllers/widget/widget-script.contr
 // Screens (ui.enabled)
 import { uiEnabled } from './ui/ui-options';
 import { UiDataService } from './ui/ui-data.service';
+import { AiConnection } from './entities/ai-connection.entity';
+import { AiRequest } from './entities/ai-request.entity';
+import { AiSettings } from './services/ai/ai-settings';
+import { AiSecrets } from './services/ai/ai-secrets';
+import { AiHttpClient } from './services/ai/ai-http';
+import { AiDrivers } from './services/ai/ai-drivers';
+import { TicketContext } from './services/ai/ticket-context';
+import { AiAssistService } from './services/ai/ai-assist.service';
+import { AiAssistSettingsController } from './controllers/admin/ai-assist-settings.controller';
+import { AgentAiAssistController } from './controllers/agent/ai-assist.controller';
 import { AgentInboxService } from './ui/agent-inbox.service';
 import { AgentUiController } from './ui/controllers/agent-ui.controller';
 import { CustomerUiController } from './ui/controllers/customer-ui.controller';
@@ -323,6 +333,8 @@ const entities = [
   TicketRead,
   CustomerPresence,
   AgentNotification,
+  AiConnection,
+  AiRequest,
 ];
 
 const services = [
@@ -385,6 +397,12 @@ const services = [
   PluginStoreService,
   PluginDomainService,
   PluginRegistry,
+  AiSettings,
+  AiSecrets,
+  AiHttpClient,
+  AiDrivers,
+  TicketContext,
+  AiAssistService,
 ];
 
 const controllers = [
@@ -408,6 +426,8 @@ const controllers = [
   TwoFactorController,
   SsoController,
   SsoSettingsController,
+  AiAssistSettingsController,
+  AgentAiAssistController,
   AdminAutomationController,
   AdminWorkflowController,
   AdminReportExportController,
