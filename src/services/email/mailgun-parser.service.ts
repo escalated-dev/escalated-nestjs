@@ -1,5 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import type { InboundEmailParser, ParsedInboundEmail } from './inbound-parser.interface';
+import type {
+  InboundEmailParser,
+  InboundHeader,
+  ParsedInboundEmail,
+} from './inbound-parser.interface';
+import { fromOrderedHeaders } from './sender-authentication';
 
 interface MailgunPayload {
   sender?: string;
@@ -12,6 +17,8 @@ interface MailgunPayload {
   'Message-Id'?: string;
   'In-Reply-To'?: string;
   References?: string;
+  /** JSON list of [name, value] pairs, in message order. */
+  'message-headers'?: string | unknown[];
 }
 
 /**
@@ -37,6 +44,7 @@ export class MailgunInboundParser implements InboundEmailParser {
       .map((s) => s.trim())
       .filter((s) => s.length > 0);
 
+    const headers = messageHeaders(p['message-headers']);
     const fromRaw = p.from ?? '';
     const fromEmail = p.sender ?? extractEmail(fromRaw) ?? fromRaw;
     const fromName = extractDisplayName(fromRaw);
@@ -51,8 +59,38 @@ export class MailgunInboundParser implements InboundEmailParser {
       messageId: p['Message-Id'] ?? null,
       inReplyTo: p['In-Reply-To'] ?? null,
       references,
+      headers,
+      // The first Authentication-Results in message-headers (message order,
+      // top first). Trusted only once its authserv-id is listed.
+      authentication: fromOrderedHeaders(headers),
     };
   }
+}
+
+/** Mailgun's `message-headers`: a JSON list of [name, value] pairs. */
+function messageHeaders(raw: string | unknown[] | undefined): InboundHeader[] {
+  let list: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  const headers: InboundHeader[] = [];
+  for (const entry of list) {
+    if (
+      Array.isArray(entry) &&
+      entry.length === 2 &&
+      typeof entry[0] === 'string' &&
+      entry[0] !== '' &&
+      ['string', 'number'].includes(typeof entry[1])
+    ) {
+      headers.push({ name: entry[0], value: String(entry[1]) });
+    }
+  }
+  return headers;
 }
 
 /**

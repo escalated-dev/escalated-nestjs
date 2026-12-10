@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { InboundEmailParser, ParsedInboundEmail } from './inbound-parser.interface';
+import { fromSesReceipt } from './sender-authentication';
 
 interface SNSEnvelope {
   Type?: string;
@@ -26,6 +27,8 @@ interface SESMail {
 interface SESNotification {
   notificationType?: string;
   mail?: SESMail;
+  /** spfVerdict / dkimVerdict / dmarcVerdict, each `{ status }`. */
+  receipt?: Record<string, unknown>;
   content?: string;
 }
 
@@ -113,6 +116,9 @@ export class SESInboundParser implements InboundEmailParser {
       .filter((s) => s.length > 0);
 
     const { text, html } = extractBody(notification.content ?? '');
+    const orderedHeaders = (mail.headers ?? [])
+      .filter((entry) => typeof entry?.name === 'string' && entry.name !== '')
+      .map((entry) => ({ name: entry.name as string, value: String(entry.value ?? '') }));
 
     return {
       from: fromEmail,
@@ -124,6 +130,18 @@ export class SESInboundParser implements InboundEmailParser {
       messageId,
       inReplyTo,
       references,
+      headers: orderedHeaders,
+      // The receipt verdicts, which AWS signs with the SNS notification. An
+      // Authentication-Results header inside the message is not read.
+      authentication: fromSesReceipt(
+        notification.receipt && typeof notification.receipt === 'object'
+          ? notification.receipt
+          : null,
+        mail.source ?? null,
+        orderedHeaders
+          .filter((header) => header.name.toLowerCase() === 'dkim-signature')
+          .map((header) => header.value),
+      ),
     };
   }
 }

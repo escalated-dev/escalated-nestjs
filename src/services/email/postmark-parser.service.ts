@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { InboundEmailParser, ParsedInboundEmail } from './inbound-parser.interface';
+import { fromOrderedHeaders } from './sender-authentication';
 
 interface PostmarkHeader {
   Name: string;
@@ -47,6 +48,15 @@ export class PostmarkInboundParser implements InboundEmailParser {
       messageId: findHeader('Message-ID'),
       inReplyTo: findHeader('In-Reply-To'),
       references,
+      headers: headers
+        .filter((h) => typeof h?.Name === 'string' && h.Name !== '')
+        .map((h) => ({ name: h.Name, value: String(h.Value ?? '') })),
+      // The first Authentication-Results in Postmark's Headers list, which is
+      // in message order, top first. It is trusted only once its authserv-id
+      // is listed (agent_replies_trusted_authserv_ids).
+      authentication: fromOrderedHeaders(
+        headers.map((h) => ({ name: String(h?.Name ?? ''), value: String(h?.Value ?? '') })),
+      ),
     };
   }
 }
