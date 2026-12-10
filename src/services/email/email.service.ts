@@ -6,8 +6,11 @@ import {
   renderTicketCreated,
   renderReplyPosted,
   renderSignupInvite,
+  renderTicketNotification,
   type RenderedEmail,
+  type TicketNotificationKind,
 } from './email-templates';
+import type { MailRecipient } from './ticket-mail-recipients.service';
 
 interface SendTicketCreatedInput {
   to: string;
@@ -22,6 +25,29 @@ interface SendReplyPostedInput {
   reply: { id: number; body: string };
   contact: { email: string; name: string | null };
   guestAccessToken: string;
+}
+
+export interface SendTicketNotificationInput {
+  kind: TicketNotificationKind;
+  recipient: MailRecipient;
+  ticket: {
+    id: number;
+    referenceNumber: string;
+    subject: string;
+    description?: string;
+    priority?: string;
+  };
+  /** For `reply`. */
+  reply?: {
+    id: number;
+    body: string;
+    isInternal?: boolean;
+    fromCustomer?: boolean;
+    authorName?: string | null;
+  };
+  /** For `status_changed`. */
+  status?: { from: string | null; to: string };
+  url: string | null;
 }
 
 interface SendSignupInviteInput {
@@ -106,11 +132,21 @@ export class EmailService {
     return headers;
   }
 
-  private replyToFor(ticketId: number): string | undefined {
+  /**
+   * The signed Reply-To for a message about `ticketId`. Every message goes to
+   * one recipient, given here so the address can be bound to who received it
+   * (an agent's reply by email); today it is the ticket's address for all.
+   */
+  private replyToFor(ticketId: number, _recipient?: MailRecipient): string | undefined {
     const domain = this.inboundDomain();
     const secret = this.inboundSecret();
     if (!domain || !secret) return undefined;
     return buildReplyTo(ticketId, secret, domain);
+  }
+
+  /** A ticket's contact as a recipient: a guest, known only by email. */
+  private contactRecipient(to: string, contact: { name: string | null }): MailRecipient {
+    return { email: to, name: contact.name, userId: null, isAgent: false };
   }
 
   private async dispatch(
@@ -141,7 +177,10 @@ export class EmailService {
       guestAccessToken: input.guestAccessToken,
     });
     const headers = this.threadingHeaders(input.ticket.id, null);
-    const replyTo = this.replyToFor(input.ticket.id);
+    const replyTo = this.replyToFor(
+      input.ticket.id,
+      this.contactRecipient(input.to, input.contact),
+    );
     await this.dispatch(input.to, rendered, headers, replyTo);
   }
 
@@ -158,8 +197,51 @@ export class EmailService {
     const domain = this.inboundDomain();
     const inReplyTo = domain ? buildMessageId(input.ticket.id, null, domain) : undefined;
     const headers = this.threadingHeaders(input.ticket.id, input.reply.id, inReplyTo);
-    const replyTo = this.replyToFor(input.ticket.id);
+    const replyTo = this.replyToFor(
+      input.ticket.id,
+      this.contactRecipient(input.to, input.contact),
+    );
     await this.dispatch(input.to, rendered, headers, replyTo);
+  }
+
+  /**
+   * One ticket notification to one recipient, threaded into the ticket's
+   * conversation. A new-ticket message is the thread's root (the ticket's
+   * Message-ID); a reply carries its own Message-ID; the others only point at
+   * the root. All but replies (a person's words) are marked
+   * `Auto-Submitted`, as escalated-laravel does, so out-of-office replies do
+   * not answer them.
+   */
+  async sendTicketNotification(input: SendTicketNotificationInput): Promise<void> {
+    if (!this.mailConfigured) return;
+    const rendered = renderTicketNotification({
+      kind: input.kind,
+      ticket: input.ticket,
+      recipient: input.recipient,
+      reply: input.reply,
+      status: input.status,
+      appName: this.appName(),
+      url: input.url,
+    });
+    const domain = this.inboundDomain();
+    const root = domain ? buildMessageId(input.ticket.id, null, domain) : undefined;
+    const headers: Record<string, string> = {
+      'X-Escalated-Ticket-Id': String(input.ticket.id),
+    };
+    if (input.kind === 'new_ticket') {
+      if (root) headers['Message-ID'] = root;
+    } else {
+      if (input.kind === 'reply' && input.reply && domain) {
+        headers['Message-ID'] = buildMessageId(input.ticket.id, input.reply.id, domain);
+      }
+      if (root) {
+        headers['In-Reply-To'] = root;
+        headers['References'] = root;
+      }
+    }
+    if (input.kind !== 'reply') headers['Auto-Submitted'] = 'auto-generated';
+    const replyTo = this.replyToFor(input.ticket.id, input.recipient);
+    await this.dispatch(input.recipient.email, rendered, headers, replyTo);
   }
 
   async sendSignupInvite(input: SendSignupInviteInput): Promise<void> {

@@ -115,6 +115,7 @@ to span them.
 | `session`             | `object \| false` | --      | Escalated's own session for its routes when the host mounts none (two-factor and SSO; needs `express-session`) |
 | `mail`                | `object`   | --            | Outbound email config (see below)       |
 | `inbound`             | `object`   | --            | Inbound email config (see below)        |
+| `notifications`       | `object`   | all off       | Ticket notification email to agents and requesters (see below) |
 | `guestPolicy`         | `object`   | unassigned    | Guest identity policy (see below)       |
 | `ticketActions`       | `object`   | `{actions:[]}`| Custom agent ticket actions (see below) |
 | `ticketSubjects`      | `object`   | `{types:[]}`  | Host entities a ticket is about (see below) |
@@ -263,6 +264,40 @@ How an inbound email is routed:
 - **Everything else** (no match, or a sender who is not the requester) creates a new ticket for the sender, so mail is never dropped and the matched ticket is left untouched.
 
 `From` can still be forged for the requester's own address, so also have your inbound provider enforce SPF/DKIM/DMARC.
+
+#### Ticket notification email (`notifications`)
+
+A ticket's contact (a guest known by email) has always been sent a confirmation when their ticket is created and a copy of each agent reply. That does not change. Two switches add the rest of the ticket mail, mirroring escalated-laravel. Both are off by default, so an existing install sends nothing new until an admin or the host turns them on.
+
+| Switch | Admin setting (wins) | Option | Env | Sends |
+| --- | --- | --- | --- | --- |
+| Agents | `notify_agents_by_email` | `notifications.agentsByEmail` | `ESCALATED_NOTIFY_AGENTS_BY_EMAIL` | New ticket: its assignee, when created assigned. Reply or internal note: the assignee and the followers. Assigned: the new assignee. Status changed: the followers. |
+| Requesters | `notify_requesters_by_email` | `notifications.requestersByEmail` | `ESCALATED_NOTIFY_REQUESTERS_BY_EMAIL` | Status changed (resolved included): the requester. A requester who is a host user rather than a contact: their new ticket and agents' public replies. |
+
+Admins change both on the Email settings page (`/escalated/admin/settings/email`, fields `notify_agents_by_email` and `notify_requesters_by_email`); a stored setting wins over the option, and the option over the environment.
+
+```typescript
+EscalatedModule.forRoot({
+  notifications: {
+    agentsByEmail: true,
+    requestersByEmail: true,
+    // Escalated owns no users: give it your users' addresses. Default: ui.resolveUsers.
+    resolveUsers: async (ids) => users.findByIds(ids), // [{ id, email, name? }]
+    // Optional. Default: the agent or customer screen under appUrl when ui.enabled.
+    ticketUrl: (ticket, recipient) =>
+      `${appUrl}/${recipient.isAgent ? 'desk' : 'support'}/${ticket.referenceNumber}`,
+  },
+});
+```
+
+Rules, as in escalated-laravel:
+
+- Each recipient gets their own message, never a shared `To` list. Every message carries `X-Escalated-Ticket-Id`, the ticket's threading headers (`Message-ID` for the new-ticket and reply messages, `In-Reply-To` / `References` to the ticket's root otherwise) and, with `inbound` configured, the signed `reply+{id}.{hmac8}@replyDomain` Reply-To. New-ticket, assignment and status messages are marked `Auto-Submitted: auto-generated` so out-of-office replies do not answer them; reply messages carry a person's words and are not.
+- Nobody is mailed about their own action: the author of a reply, an agent who assigns a ticket to themselves, a requester who changes their own ticket's status.
+- Internal notes never go to the requester, and followers who are also the requester do not get them.
+- Live chat lines and system lines are not mailed, and nothing is sent while an import runs.
+- Host users without an address from `resolveUsers` are skipped (a warning is logged once when there is no hook at all); contacts are always reachable.
+- A mail failure is logged and never fails the action that caused it. Without `mail`, nothing is sent.
 
 #### Guest policy (`guestPolicy`)
 
