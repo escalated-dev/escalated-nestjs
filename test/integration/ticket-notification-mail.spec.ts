@@ -162,7 +162,8 @@ describe('ticket notification email (booted module)', () => {
       AGENT,
     );
     await settle(1);
-    expect(to()).toEqual(['follower@example.test']);
+    // An internal note is emailed to nobody, as in escalated-laravel.
+    expect(sent).toEqual([]);
 
     sent = [];
     await replies.create(ticket.id, { body: 'Fixed it', type: 'reply' } as any, AGENT);

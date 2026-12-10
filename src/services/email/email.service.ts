@@ -41,7 +41,6 @@ export interface SendTicketNotificationInput {
   reply?: {
     id: number;
     body: string;
-    isInternal?: boolean;
     fromCustomer?: boolean;
     authorName?: string | null;
   };

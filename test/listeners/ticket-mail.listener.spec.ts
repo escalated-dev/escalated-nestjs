@@ -291,27 +291,16 @@ describe('TicketMailListener', () => {
       expect(sent).toEqual([]);
     });
 
-    it('sends internal notes to the assignee and followers, never the requester', async () => {
+    it.each([
+      ['type note', { type: 'note', isInternal: true }],
+      ['isInternal only', { type: 'reply', isInternal: true }],
+    ])('emails an internal note (%s) to nobody', async (_how, overrides) => {
       await listener.onReplyCreated(
         new TicketReplyCreatedEvent(
-          reply({ type: 'note', isInternal: true, body: 'Do not tell them', authorName: 'Otto' }),
+          reply({ ...overrides, body: 'Do not tell them', authorName: 'Otto' }),
           ticket(),
           OTHER_AGENT,
-          [FOLLOWER],
-        ),
-      );
-      expect(recipients()).toEqual(['ann@support.test', 'fay@support.test']);
-      expect(sent[0].text).toContain('Otto added an internal note.');
-      expect(sent.some((mail) => mail.to === 'rita@customer.test')).toBe(false);
-    });
-
-    it('keeps internal notes from a requester who also follows the ticket', async () => {
-      await listener.onReplyCreated(
-        new TicketReplyCreatedEvent(
-          reply({ type: 'note', isInternal: true }),
-          ticket({ assigneeId: null }),
-          OTHER_AGENT,
-          [REQUESTER],
+          [FOLLOWER, REQUESTER],
         ),
       );
       expect(sent).toEqual([]);

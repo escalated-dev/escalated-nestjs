@@ -126,12 +126,11 @@ export interface TicketNotificationData {
   ticket: { referenceNumber: string; subject: string; description?: string; priority?: string };
   recipient: { name: string | null; isAgent: boolean };
   /**
-   * For `reply`: the reply's text, whether it is an internal note or the
-   * customer's own words, and the agent who wrote it.
+   * For `reply`: the reply's text, whether it is the customer's own words,
+   * and the agent who wrote it.
    */
   reply?: {
     body: string;
-    isInternal?: boolean;
     fromCustomer?: boolean;
     authorName?: string | null;
   };
@@ -154,9 +153,9 @@ function quoteHtml(s: string): string {
 
 /**
  * The ticket notifications behind `notify_agents_by_email` and
- * `notify_requesters_by_email`: a new ticket, a reply or internal note, an
- * assignment, and a status change. Subjects carry the ticket reference, which
- * inbound mail also matches on.
+ * `notify_requesters_by_email`: a new ticket, a public reply, an assignment,
+ * and a status change (internal notes are never mailed). Subjects carry the
+ * ticket reference, which inbound mail also matches on.
  */
 export function renderTicketNotification(data: TicketNotificationData): RenderedEmail {
   const { kind, ticket, recipient, reply, status, appName, url } = data;
@@ -178,11 +177,7 @@ export function renderTicketNotification(data: TicketNotificationData): Rendered
       break;
     case 'reply':
       subject = `[${ref}] Re: ${ticket.subject}`;
-      if (reply?.isInternal) {
-        intro = reply.authorName
-          ? `${reply.authorName} added an internal note.`
-          : 'An internal note was added.';
-      } else if (recipient.isAgent && reply?.fromCustomer) {
+      if (recipient.isAgent && reply?.fromCustomer) {
         intro = 'The customer replied to the ticket.';
       } else if (recipient.isAgent) {
         intro = reply?.authorName

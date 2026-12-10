@@ -271,7 +271,7 @@ A ticket's contact (a guest known by email) has always been sent a confirmation 
 
 | Switch | Admin setting (wins) | Option | Env | Sends |
 | --- | --- | --- | --- | --- |
-| Agents | `notify_agents_by_email` | `notifications.agentsByEmail` | `ESCALATED_NOTIFY_AGENTS_BY_EMAIL` | New ticket: its assignee, when created assigned. Reply or internal note: the assignee and the followers. Assigned: the new assignee. Status changed: the followers. |
+| Agents | `notify_agents_by_email` | `notifications.agentsByEmail` | `ESCALATED_NOTIFY_AGENTS_BY_EMAIL` | New ticket: its assignee, when created assigned. Public reply: the assignee and the followers. Assigned: the new assignee. Status changed: the followers. |
 | Requesters | `notify_requesters_by_email` | `notifications.requestersByEmail` | `ESCALATED_NOTIFY_REQUESTERS_BY_EMAIL` | Status changed (resolved included): the requester. A requester who is a host user rather than a contact: their new ticket and agents' public replies. |
 
 Admins change both on the Email settings page (`/escalated/admin/settings/email`, fields `notify_agents_by_email` and `notify_requesters_by_email`); a stored setting wins over the option, and the option over the environment.
@@ -294,7 +294,7 @@ Rules, as in escalated-laravel:
 
 - Each recipient gets their own message, never a shared `To` list. Every message carries `X-Escalated-Ticket-Id`, the ticket's threading headers (`Message-ID` for the new-ticket and reply messages, `In-Reply-To` / `References` to the ticket's root otherwise) and, with `inbound` configured, the signed `reply+{id}.{hmac8}@replyDomain` Reply-To. New-ticket, assignment and status messages are marked `Auto-Submitted: auto-generated` so out-of-office replies do not answer them; reply messages carry a person's words and are not.
 - Nobody is mailed about their own action: the author of a reply, an agent who assigns a ticket to themselves, a requester who changes their own ticket's status.
-- Internal notes never go to the requester, and followers who are also the requester do not get them.
+- Internal notes are never emailed to anyone, as in escalated-laravel (a note raises `note.created` for webhooks, plugins and workflows only). Followers who are also the requester are mailed as the requester, not as followers.
 - Live chat lines and system lines are not mailed, and nothing is sent while an import runs.
 - Host users without an address from `resolveUsers` are skipped (a warning is logged once when there is no hook at all); contacts are always reachable.
 - A mail failure is logged and never fails the action that caused it. Without `mail`, nothing is sent.

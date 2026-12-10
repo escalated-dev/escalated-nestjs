@@ -52,8 +52,9 @@ type EventTicket = {
  * EmailListener and are not gated.
  *
  * Every recipient gets their own message. Nobody is mailed about their own
- * action, the requester never gets an internal note, and a mail failure never
- * fails the action that raised the event.
+ * action, internal notes are mailed to nobody (as in Laravel, where a note
+ * raises InternalNoteAdded, which no mail listener hears), and a mail failure
+ * never fails the action that raised the event.
  */
 @Injectable()
 export class TicketMailListener {
@@ -88,9 +89,9 @@ export class TicketMailListener {
   }
 
   /**
-   * A reply or internal note: the assignee and the followers (not the
-   * author), and for a public reply by someone else a requester who is a host
-   * user. A contact requester's copy is EmailListener's.
+   * A public reply: the assignee and the followers (not the author), and for
+   * a reply by someone else a requester who is a host user. A contact
+   * requester's copy is EmailListener's. Internal notes send nothing.
    */
   @OnEvent(ESCALATED_EVENTS.TICKET_REPLY_CREATED)
   async onReplyCreated(event: TicketReplyCreatedEvent): Promise<void> {
@@ -104,20 +105,14 @@ export class TicketMailListener {
       authorName?: string | null;
     };
     const type = reply.type ?? 'reply';
-    // System lines are not mail, and a live chat is answered in the chat.
-    if (type !== 'reply' && type !== 'note') return;
+    // Notes and system lines are not mail, and a live chat is answered in the chat.
+    if (type !== 'reply' || reply.isInternal) return;
     if (ticket?.channel === 'chat' && ticket.status?.slug === 'live') return;
-    const internal = !!reply.isInternal || type === 'note';
     const author = event.userId ?? reply.userId ?? null;
 
     await this.safely('reply.created', ticket, async (on) => {
       const to: MailRecipient[] = [];
-      if (
-        on.requesters &&
-        !internal &&
-        !ticket.contactId &&
-        !sameUser(author, ticket.requesterId)
-      ) {
+      if (on.requesters && !ticket.contactId && !sameUser(author, ticket.requesterId)) {
         const requester = await this.recipients.requester(ticket);
         if (requester) to.push(requester);
       }
@@ -142,7 +137,6 @@ export class TicketMailListener {
         reply: {
           id: reply.id,
           body: reply.body ?? '',
-          isInternal: internal,
           fromCustomer,
           authorName: fromCustomer ? null : (reply.authorName ?? null),
         },
