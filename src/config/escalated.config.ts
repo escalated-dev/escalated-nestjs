@@ -209,6 +209,46 @@ export interface EscalatedModuleOptions {
   };
 
   /**
+   * Ticket notification email (docs/getting-started.md, "Ticket notification
+   * email"). The confirmation and agent-reply emails a ticket's contact has
+   * always received are not affected by these switches.
+   */
+  notifications?: {
+    /**
+     * Email agents: a new ticket's assignee, the assignee and followers of a
+     * replied ticket, a newly assigned agent, and followers when the status
+     * changes. Default false. The admin setting `notify_agents_by_email` wins
+     * over this; env `ESCALATED_NOTIFY_AGENTS_BY_EMAIL` is read when neither is set.
+     */
+    agentsByEmail?: boolean;
+    /**
+     * Email requesters about status changes, and requesters who are host users
+     * (not contacts) about their new tickets and agents' replies. Default false.
+     * The admin setting `notify_requesters_by_email` wins over this; env
+     * `ESCALATED_NOTIFY_REQUESTERS_BY_EMAIL` is read when neither is set.
+     */
+    requestersByEmail?: boolean;
+    /**
+     * Email addresses (and names) for host user ids. Escalated owns no users.
+     * Default: `ui.resolveUsers`. Without either, only contacts are mailed.
+     */
+    resolveUsers?: (
+      ids: UserId[],
+    ) =>
+      | Array<{ id: UserId; name?: string | null; email?: string | null }>
+      | Promise<Array<{ id: UserId; name?: string | null; email?: string | null }>>;
+    /**
+     * The ticket link in a notification. Default: the agent or customer
+     * ticket screen under `appUrl` when the UI is on, and for a contact the
+     * guest link the confirmation email uses. Return null for no link.
+     */
+    ticketUrl?: (
+      ticket: { id: number; referenceNumber: string },
+      recipient: { userId: UserId | null; isAgent: boolean; email: string },
+    ) => string | null | Promise<string | null>;
+  };
+
+  /**
    * Default guest identity policy for public (anonymous) ticket submission.
    *   - `unassigned`: ticket.requesterId = 0. Contact carries the identity.
    *   - `guest_user`: ticket.requesterId = guestUserId (single shared host user).

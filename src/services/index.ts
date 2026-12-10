@@ -54,6 +54,14 @@ export {
 } from './widget-origins.service';
 export { WidgetMetadata, sanitizeWidgetMetadata } from './widget-metadata';
 export { EmailService } from './email/email.service';
+export type { SendTicketNotificationInput } from './email/email.service';
+export { TicketMailRecipients } from './email/ticket-mail-recipients.service';
+export type { MailRecipient } from './email/ticket-mail-recipients.service';
+export {
+  NOTIFY_AGENTS_BY_EMAIL,
+  NOTIFY_REQUESTERS_BY_EMAIL,
+  ticketMailSwitches,
+} from './email/ticket-mail-settings';
 export { PostmarkInboundParser } from './email/postmark-parser.service';
 export { MailgunInboundParser } from './email/mailgun-parser.service';
 export { SESInboundParser, SESSubscriptionConfirmationError } from './email/ses-parser.service';

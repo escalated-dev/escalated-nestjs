@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrading
+- No migrations. Nothing new is sent until an admin turns on the new switches, or the host sets `notifications.agentsByEmail` / `notifications.requestersByEmail`. Mail to agents and to host-user requesters also needs `notifications.resolveUsers` (or the existing `ui.resolveUsers`) to return your users' email addresses.
+
+### Added
+- **Ticket notification email**, as escalated-laravel sends it. With `notify_agents_by_email` on: a new ticket's assignee, the assignee and followers of a public reply, a newly assigned agent, and followers when the status changes. With `notify_requesters_by_email` on: the requester when the status changes (resolved included), and a requester who is a host user about their new ticket and agents' replies. Each recipient gets their own message with the ticket's threading headers and signed Reply-To; nobody is mailed about their own action; internal notes are never emailed to anyone, as in escalated-laravel. Both switches are admin settings on the Email settings page (props `notifyAgentsByEmail`, `notifyRequestersByEmail`), with the module options and `ESCALATED_NOTIFY_AGENTS_BY_EMAIL` / `ESCALATED_NOTIFY_REQUESTERS_BY_EMAIL` as fallbacks, and default to off. See "Ticket notification email" in docs/getting-started.md.
+- `notifications.resolveUsers` and `notifications.ticketUrl` hooks, `EmailService.sendTicketNotification()`, and the exported `TicketMailRecipients` and `ticketMailSwitches()`.
+
+### Unchanged
+- The confirmation and agent-reply emails a ticket's contact already received are sent exactly as before and are not behind the switches.
+
 ## [1.2.16] - 2026-11-25
 
 ### Upgrading

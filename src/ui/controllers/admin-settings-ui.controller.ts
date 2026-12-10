@@ -17,6 +17,12 @@ import { userKeyType } from '../../config/user-id-column';
 import { Ticket } from '../../entities/ticket.entity';
 import { EscalatedAdminGuard } from '../../guards/escalated-route.guard';
 import { DataRetentionService } from '../../services/data-retention.service';
+import {
+  NOTIFY_AGENTS_BY_EMAIL,
+  NOTIFY_REQUESTERS_BY_EMAIL,
+  parseSwitch,
+  ticketMailSwitches,
+} from '../../services/email/ticket-mail-settings';
 import { resolveGuestPolicy } from '../../services/guest-policy';
 import { SettingsService } from '../../services/settings.service';
 import { back, inertia } from '../inertia';
@@ -304,13 +310,20 @@ export class AdminSettingsUiController {
     } catch {
       addresses = [];
     }
+    const notify = await ticketMailSwitches(this.settings, this.options);
     return inertia('Escalated/Admin/Settings/EmailSettings', {
       addresses,
       defaultReplyAddress: (await this.settings.get('default_reply_address')) ?? '',
+      notifyAgentsByEmail: notify.agents,
+      notifyRequestersByEmail: notify.requesters,
     });
   }
 
-  /** As in Laravel, the addresses are stored only: outbound mail does not read them. */
+  /**
+   * As in Laravel, the addresses are stored only: outbound mail does not read
+   * them. The two notification switches are saved only when the form sends
+   * them, so a page without them leaves them as they are.
+   */
   @Post('email')
   @HttpCode(200)
   async updateEmail(@Body() body: any) {
@@ -362,10 +375,19 @@ export class AdminSettingsUiController {
     else if (reply !== null && !isEmail(reply))
       errors.default_reply_address =
         'The default reply address field must be a valid email address.';
+    const switches: Array<[string, boolean]> = [];
+    for (const key of [NOTIFY_AGENTS_BY_EMAIL, NOTIFY_REQUESTERS_BY_EMAIL]) {
+      if (body?.[key] === undefined) continue;
+      const value = parseSwitch(body[key]);
+      if (value === null)
+        errors[key] = `The ${key.replace(/_/g, ' ')} field must be true or false.`;
+      else switches.push([key, value]);
+    }
     if (Object.keys(errors).length) throw new UiValidationException(errors);
 
     await this.settings.set('email_addresses', JSON.stringify(addresses), 'string', 'email');
     if (reply !== null) await this.settings.set('default_reply_address', reply, 'string', 'email');
+    for (const [key, value] of switches) await this.settings.set(key, value, 'boolean', 'email');
     return back(routeUrl('escalated.admin.settings.email'), { success: 'Email settings updated.' });
   }
 

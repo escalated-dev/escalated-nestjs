@@ -322,6 +322,31 @@ describe('admin settings sub-pages (ui.enabled)', () => {
       ]);
       expect(await stored('email_addresses')).toContain('help@example.com');
     });
+
+    it('shows and saves the notification email switches, leaving them alone when omitted', async () => {
+      const before = await page(base, path, asAdmin);
+      expect(before.props.notifyAgentsByEmail).toBe(false);
+      expect(before.props.notifyRequestersByEmail).toBe(false);
+
+      const after = await save(path, {
+        addresses: [],
+        notify_agents_by_email: true,
+        notify_requesters_by_email: 'false',
+      });
+      expect(after.props.flash.success).toBe('Email settings updated.');
+      expect(after.props.notifyAgentsByEmail).toBe(true);
+      expect(after.props.notifyRequestersByEmail).toBe(false);
+      expect(await stored('notify_agents_by_email')).toBe('true');
+      expect(await stored('notify_requesters_by_email')).toBe('false');
+
+      // The shared page today posts neither field: nothing changes.
+      const untouched = await save(path, { addresses: [] });
+      expect(untouched.props.notifyAgentsByEmail).toBe(true);
+
+      const bad = await save(path, { addresses: [], notify_agents_by_email: 'sometimes' });
+      expect(Object.keys(bad.props.errors)).toEqual(['notify_agents_by_email']);
+      expect(await stored('notify_agents_by_email')).toBe('true');
+    });
   });
 
   describe('Escalated/Admin/Settings/PublicTickets', () => {
