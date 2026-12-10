@@ -3,7 +3,7 @@ import { DataSource } from 'typeorm';
 import { bootEscalatedModule } from './boot-escalated-module';
 import { ApiTokenAbility, ApiTokenGuard } from '../../src/guards/api-token.guard';
 import { EscalatedAdminGuard } from '../../src/guards/escalated-route.guard';
-import { ApiTokenService } from '../../src/services/api-token.service';
+import { ApiTokenService, MCP_TOKEN_KIND } from '../../src/services/api-token.service';
 import { ApiToken } from '../../src/entities';
 
 jest.setTimeout(60000);
@@ -146,6 +146,20 @@ describe('API token abilities', () => {
     const res = await get('/host-api/open', await tokenWith(['agent']));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ userId: 1 });
+  });
+
+  it('refuses an MCP token everywhere but the MCP endpoint', async () => {
+    const { plainTextToken } = await tokens.create({
+      name: 'MCP: Laptop',
+      userId: 1,
+      abilities: ['*'],
+      kind: MCP_TOKEN_KIND,
+    });
+    for (const path of [AGENT_ROUTE, ADMIN_ROUTE, '/host-api/open', '/host-admin']) {
+      const res = await get(path, plainTextToken);
+      expect(res.status).toBe(403);
+      expect((await res.json()).message).toBe('This token only works with the MCP endpoint.');
+    }
   });
 
   it('still answers 401 for a missing or unknown token', async () => {

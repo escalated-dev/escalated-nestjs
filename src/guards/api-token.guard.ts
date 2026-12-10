@@ -12,7 +12,7 @@ import { Reflector } from '@nestjs/core';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ApiToken } from '../entities/api-token.entity';
-import { hashApiToken, tokenHasAbility } from '../services/api-token.service';
+import { hashApiToken, MCP_TOKEN_KIND, tokenHasAbility } from '../services/api-token.service';
 import {
   ESCALATED_REQUESTED_GROUP,
   EscalatedAdminGuard,
@@ -27,6 +27,14 @@ export const API_TOKEN_ABILITY_KEY = 'escalated:apiTokenAbility';
  * and agent routes need no decorator: they require `admin` and `agent`.
  */
 export const ApiTokenAbility = (ability: string) => SetMetadata(API_TOKEN_ABILITY_KEY, ability);
+
+export const MCP_ENDPOINT_KEY = 'escalated:mcpEndpoint';
+
+/**
+ * Marks the MCP endpoint, the one route that accepts the tokens agents make
+ * on the "AI assistants" page (kind `mcp`). Every other route refuses them.
+ */
+export const McpEndpoint = () => SetMetadata(MCP_ENDPOINT_KEY, true);
 
 /**
  * Authenticates a request by its `Authorization: Bearer <token>` API token and
@@ -66,6 +74,18 @@ export class ApiTokenGuard implements CanActivate {
 
     if (apiToken.expiresAt && new Date(apiToken.expiresAt) < new Date()) {
       throw new UnauthorizedException('API token has expired');
+    }
+
+    // A token made for an AI assistant works on the MCP endpoint only, so the
+    // assistant cannot go around the admin's MCP settings through other routes.
+    if (
+      apiToken.kind === MCP_TOKEN_KIND &&
+      !this.reflector.getAllAndOverride<boolean>(MCP_ENDPOINT_KEY, [
+        context.getHandler(),
+        context.getClass(),
+      ])
+    ) {
+      throw new ForbiddenException('This token only works with the MCP endpoint.');
     }
 
     const ability = this.requiredAbility(context, request);
