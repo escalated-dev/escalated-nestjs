@@ -27,6 +27,19 @@ import { EscalatedAdminGuard } from '../../guards/escalated-route.guard';
 import { DepartmentService } from '../../services/department.service';
 import { SettingsService } from '../../services/settings.service';
 import { invalidOriginEntries } from '../../services/widget-origins.service';
+import {
+  AGENT_REPLIES_ALLOWED_DOMAINS,
+  AGENT_REPLIES_TRUSTED_AUTHSERV_IDS,
+  AGENT_REPLY_SETTING_KEYS,
+  InboundEmailSettings,
+  REOPEN_MODES,
+  REOPEN_ON_AGENT_REPLY,
+  REOPEN_ON_REQUESTER_REPLY,
+  REPLY_BY_EMAIL_SETTING_KEYS,
+  isAuthservId,
+  isDomainName,
+  parseDomainList,
+} from '../../services/email/inbound-email-settings';
 import { scheduleOptions, scheduleReference } from '../admin-config';
 import { singleRoleFrom, userRoleIdsInput, userRoleInput } from '../admin-people';
 import { back, inertia } from '../inertia';
@@ -61,6 +74,77 @@ export function supportedSettings(
   const all = { ...SUPPORTED_SETTINGS };
   if (!accessFeatureEnabled(options, 'two_factor')) delete all.two_factor_required;
   return all;
+}
+
+/**
+ * The reply-by-email settings this install offers on the Settings page, with
+ * their values and, when some cannot be used yet, the reason
+ * (`agent_replies_notice`), as escalated-laravel's SettingsController sends
+ * them. Without inbound email none are offered; without a signing secret or
+ * `ticketAccess.resolveUser` only the agent reply ones are left out.
+ */
+export async function replyByEmailSettings(
+  replySettings: InboundEmailSettings | undefined,
+  options: EscalatedModuleOptions | null | undefined,
+): Promise<{ keys: string[]; values: Record<string, unknown>; notice: string | null }> {
+  // No inbound email at all: nothing to show, and the page stays as it was.
+  if (!replySettings || !options?.inbound) return { keys: [], values: {}, notice: null };
+  const notice = replySettings.agentRepliesUnavailableReason();
+  const keys: string[] = notice
+    ? REPLY_BY_EMAIL_SETTING_KEYS.filter(
+        (key) => !(AGENT_REPLY_SETTING_KEYS as readonly string[]).includes(key),
+      )
+    : [...REPLY_BY_EMAIL_SETTING_KEYS];
+  const all = keys.length ? await replySettings.pageValues() : {};
+  const values: Record<string, unknown> = {};
+  for (const key of keys) values[key] = all[key];
+  return { keys, values, notice };
+}
+
+/**
+ * Validate the reply-by-email fields the form sent (only `keys`, the ones
+ * offered), adding messages to `errors` and the values to save to `writes`.
+ */
+function replyByEmailWrites(
+  body: any,
+  keys: string[],
+  errors: Record<string, string>,
+  writes: Array<[string, string, SettingKind]>,
+): void {
+  for (const key of keys) {
+    if (body?.[key] === undefined) continue;
+    const value = body[key];
+    if (key === REOPEN_ON_REQUESTER_REPLY || key === REOPEN_ON_AGENT_REPLY) {
+      if (typeof value === 'string' && (REOPEN_MODES as readonly string[]).includes(value)) {
+        writes.push([key, value, 'string']);
+      } else {
+        errors[key] = `The selected ${key.replace(/_/g, ' ')} is invalid.`;
+      }
+      continue;
+    }
+    if (key === AGENT_REPLIES_ALLOWED_DOMAINS || key === AGENT_REPLIES_TRUSTED_AUTHSERV_IDS) {
+      const text = value == null ? '' : String(value);
+      const entries = parseDomainList(text);
+      const valid = key === AGENT_REPLIES_ALLOWED_DOMAINS ? isDomainName : isAuthservId;
+      const invalid = entries.filter((entry) => !valid(entry));
+      if (typeof value !== 'string' && value != null) {
+        errors[key] = `The ${key.replace(/_/g, ' ')} field must be text.`;
+      } else if (text.length > 2000) {
+        errors[key] = `The ${key.replace(/_/g, ' ')} may not be greater than 2000 characters.`;
+      } else if (invalid.length) {
+        errors[key] =
+          key === AGENT_REPLIES_ALLOWED_DOMAINS
+            ? `"${invalid[0]}" is not a domain name.`
+            : `"${invalid[0]}" is not a mail server name.`;
+      } else {
+        writes.push([key, entries.join(', '), 'string']);
+      }
+      continue;
+    }
+    const flag = boolean(value);
+    if (flag === null) errors[key] = `The ${key.replace(/_/g, ' ')} field must be true or false.`;
+    else writes.push([key, String(flag), 'boolean']);
+  }
 }
 
 function boolean(value: unknown): boolean | null {
@@ -129,6 +213,7 @@ export class AdminUiController {
     private readonly data: UiDataService,
     @InjectRepository(BusinessSchedule) private readonly schedules: Repository<BusinessSchedule>,
     @Optional() @Inject(ESCALATED_OPTIONS) private readonly options?: EscalatedModuleOptions,
+    @Optional() private readonly replySettings?: InboundEmailSettings,
   ) {}
 
   @Post('settings')
@@ -172,6 +257,8 @@ export class AdminUiController {
       }
       if (!errors[key]) writes.push([key, text, 'string']);
     }
+    const replyKeys = (await replyByEmailSettings(this.replySettings, this.options)).keys;
+    replyByEmailWrites(body, replyKeys, errors, writes);
 
     if (Object.keys(errors).length) throw new UiValidationException(errors);
     for (const [key, value, type] of writes) await this.settings.set(key, value, type);

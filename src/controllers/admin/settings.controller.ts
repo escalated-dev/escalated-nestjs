@@ -40,8 +40,10 @@ import { roleInput } from '../../ui/admin-people';
 import {
   supportedSettings,
   departmentInput,
+  replyByEmailSettings,
   tagInput,
 } from '../../ui/controllers/admin-ui.controller';
+import { InboundEmailSettings } from '../../services/email/inbound-email-settings';
 
 /**
  * Admin settings, departments, tags and more as a JSON API. With
@@ -63,6 +65,7 @@ export class AdminSettingsController {
     @Optional() @Inject(ESCALATED_OPTIONS) private readonly options?: EscalatedModuleOptions,
     @Optional() private readonly heartbeat?: SchedulerHeartbeatService,
     @Optional() private readonly setup?: EscalatedSetupCheck,
+    @Optional() private readonly replySettings?: InboundEmailSettings,
   ) {}
 
   private screen(req: any): boolean {
@@ -91,9 +94,13 @@ export class AdminSettingsController {
       for (const [key, { fallback }] of Object.entries(supported)) {
         settings[key] = await this.settingsService.getTyped(key, fallback);
       }
+      // Replies by email: the effective values (setting, else module option).
+      const replies = await replyByEmailSettings(this.replySettings, this.options);
+      Object.assign(settings, replies.values);
       return inertia('Escalated/Admin/Settings', {
         settings,
-        supported_settings: Object.keys(supported),
+        supported_settings: [...Object.keys(supported), ...replies.keys],
+        agent_replies_notice: replies.notice,
         departments: await this.ui!.departmentOptions(),
         update_url: routeUrl('escalated.admin.settings.update'),
         scheduler: (await this.heartbeat?.status()) ?? null,
