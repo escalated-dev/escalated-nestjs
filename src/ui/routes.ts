@@ -65,6 +65,16 @@ const canonical: Record<string, NamedRoute> = {
     methods: POST,
   },
   'escalated.agent.status': { uri: 'escalated/agent/status', methods: ['PUT', 'POST'] },
+  // AI assist (docs/ai-assist.md); 404 while it is off.
+  'escalated.agent.tickets.ai.suggest-reply': {
+    uri: 'escalated/agent/tickets/{ticket}/ai/suggest-reply',
+    methods: POST,
+  },
+  'escalated.agent.tickets.ai.summarize': {
+    uri: 'escalated/agent/tickets/{ticket}/ai/summarize',
+    methods: POST,
+  },
+  'escalated.agent.ai.rewrite': { uri: 'escalated/agent/ai/rewrite', methods: POST },
   'escalated.agent.kb.search': { uri: 'escalated/agent/kb/search', methods: GET },
   'escalated.agent.notifications.index': { uri: 'escalated/agent/notifications', methods: GET },
   'escalated.agent.notifications.read-all': {
@@ -506,6 +516,26 @@ const canonical: Record<string, NamedRoute> = {
   // Single sign-on (ADR 2026-10-29): the admin page and the sign-in routes.
   'escalated.admin.settings.sso': { uri: 'escalated/admin/settings/sso', methods: GET },
   'escalated.admin.settings.sso.update': { uri: 'escalated/admin/settings/sso', methods: POST },
+  'escalated.admin.settings.ai': { uri: 'escalated/admin/settings/ai', methods: GET },
+  'escalated.admin.settings.ai.update': { uri: 'escalated/admin/settings/ai', methods: POST },
+  'escalated.admin.settings.ai.usage': { uri: 'escalated/admin/settings/ai/usage', methods: GET },
+  'escalated.admin.settings.ai.test': { uri: 'escalated/admin/settings/ai/test', methods: POST },
+  'escalated.admin.settings.ai.models': {
+    uri: 'escalated/admin/settings/ai/models',
+    methods: POST,
+  },
+  'escalated.admin.settings.ai.connections.store': {
+    uri: 'escalated/admin/settings/ai/connections',
+    methods: POST,
+  },
+  'escalated.admin.settings.ai.connections.update': {
+    uri: 'escalated/admin/settings/ai/connections/{connection}',
+    methods: PUT,
+  },
+  'escalated.admin.settings.ai.connections.destroy': {
+    uri: 'escalated/admin/settings/ai/connections/{connection}',
+    methods: DELETE,
+  },
   'escalated.sso.login': { uri: 'escalated/sso/login', methods: GET },
   'escalated.sso.saml.metadata': { uri: 'escalated/sso/saml/metadata', methods: GET },
   'escalated.sso.saml.acs': { uri: 'escalated/sso/saml/acs', methods: POST },

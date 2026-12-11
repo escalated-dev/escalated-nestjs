@@ -39,6 +39,7 @@ import { UiDataService } from '../../ui/ui-data.service';
 import { AgentInboxService, listFilterErrors } from '../../ui/agent-inbox.service';
 import { TicketReadsService } from '../../services/ticket-reads.service';
 import { CustomerPresenceService } from '../../services/customer-presence.service';
+import { AiSettings } from '../../services/ai/ai-settings';
 import type { UserId } from '../../config/user-id-column';
 import type { Ticket } from '../../entities/ticket.entity';
 
@@ -62,6 +63,7 @@ export class AgentTicketController {
     @Optional() private readonly inbox?: AgentInboxService,
     @Optional() private readonly reads?: TicketReadsService,
     @Optional() private readonly presence?: CustomerPresenceService,
+    @Optional() private readonly aiSettings?: AiSettings,
   ) {}
 
   /**
@@ -271,6 +273,8 @@ export class AgentTicketController {
       customActions: this.customActionsForTicket(ticket, req?.user ?? null),
       queue: this.inbox!.queueProp(queue),
       inbox: await this.inbox!.summary(agent, queue),
+      // AI assist's controls (docs/ai-assist.md): null while it is off.
+      ai: (await this.aiSettings?.pageProp()) ?? null,
     });
   }
 
