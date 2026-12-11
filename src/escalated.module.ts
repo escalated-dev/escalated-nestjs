@@ -135,6 +135,7 @@ import {
   GuestTicketsService,
   MobileGuestTicketsService,
   EmailService,
+  TicketMailRecipients,
   PostmarkInboundParser,
   MailgunInboundParser,
   SESInboundParser,
@@ -146,6 +147,7 @@ import {
 import {
   WorkflowListener,
   EmailListener,
+  TicketMailListener,
   RecordCustomActionInternalNoteListener,
 } from './listeners';
 import { TicketActionRegistry } from './services/ticket-action-registry.service';
@@ -388,6 +390,7 @@ const services = [
   GuestTicketsService,
   MobileGuestTicketsService,
   EmailService,
+  TicketMailRecipients,
   PostmarkInboundParser,
   MailgunInboundParser,
   SESInboundParser,
@@ -635,6 +638,7 @@ export class EscalatedModule implements NestModule {
         EscalatedSetupCheck,
         WorkflowListener,
         EmailListener,
+        TicketMailListener,
         RecordCustomActionInternalNoteListener,
         PluginEventsListener,
         AgentNotificationsListener,

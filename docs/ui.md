@@ -339,7 +339,10 @@ Admin (`adminGuard`):
   rows, attachment rows and audit logs past theirs are deleted, and so are
   expired guest verification codes; every period defaults to `never`);
   `/settings/email` - `Admin/Settings/EmailSettings` (`email_addresses`,
-  `default_reply_address`; stored only, outbound mail does not read them);
+  `default_reply_address`; stored only, outbound mail does not read them;
+  plus the `notifyAgentsByEmail` / `notifyRequestersByEmail` props, saved from
+  `notify_agents_by_email` / `notify_requesters_by_email` when the form sends
+  them; see "Ticket notification email" in getting-started.md);
   `/settings/public-tickets` - `Admin/Settings/PublicTickets` (`POST` or
   `PUT`, saving the `guest_policy` setting the widget resolves); and
   `GET /settings/database` - `Admin/Settings/DatabaseConnection`, read-only:
