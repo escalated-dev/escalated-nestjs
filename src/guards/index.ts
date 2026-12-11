@@ -1,4 +1,10 @@
-export { ApiTokenGuard, ApiTokenAbility, API_TOKEN_ABILITY_KEY } from './api-token.guard';
+export {
+  ApiTokenGuard,
+  ApiTokenAbility,
+  API_TOKEN_ABILITY_KEY,
+  McpEndpoint,
+  MCP_ENDPOINT_KEY,
+} from './api-token.guard';
 export { PermissionsGuard, RequirePermissions, PERMISSIONS_KEY } from './permissions.guard';
 export { GuestAccessGuard } from './guest-access.guard';
 export { MobileGuestGrantGuard } from './mobile-guest-grant.guard';

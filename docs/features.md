@@ -27,6 +27,7 @@
 - **AI assist** -- Suggest reply, Summarize and Rewrite for agents through a provider you connect (OpenAI-compatible or Anthropic, bring your own key); off by default (see [docs/ai-assist.md](ai-assist.md))
 - **Real-time Broadcasting** -- Socket.IO gateway for live updates (opt-in)
 - **Capacity Management** -- Per-agent ticket limits with real-time tracking
+- **MCP server** -- Agents connect their own AI assistant (Claude Code, Claude Desktop, Cursor, VS Code) to work tickets as themselves; off by default (see [docs/mcp.md](mcp.md))
 - **Skill-based Routing** -- Assign tickets based on agent skills and availability
 - **CSAT Ratings** -- Post-resolution satisfaction surveys with token-based submission
 - **2FA (TOTP)** -- Two-factor authentication for agents via `otplib`

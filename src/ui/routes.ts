@@ -537,6 +537,21 @@ const canonical: Record<string, NamedRoute> = {
     methods: DELETE,
   },
   'escalated.sso.login': { uri: 'escalated/sso/login', methods: GET },
+
+  // The MCP server (docs/mcp.md): the endpoint AI assistants call, the
+  // agent's "AI assistants" page and the admin settings page.
+  'escalated.api.mcp': { uri: 'escalated/api/v1/mcp', methods: [...GET, ...POST, ...DELETE] },
+  'escalated.agent.mcp.index': { uri: 'escalated/agent/ai-assistants', methods: GET },
+  'escalated.agent.mcp.tokens.store': {
+    uri: 'escalated/agent/ai-assistants/tokens',
+    methods: POST,
+  },
+  'escalated.agent.mcp.tokens.destroy': {
+    uri: 'escalated/agent/ai-assistants/tokens/{token}',
+    methods: DELETE,
+  },
+  'escalated.admin.settings.mcp': { uri: 'escalated/admin/settings/mcp', methods: GET },
+  'escalated.admin.settings.mcp.update': { uri: 'escalated/admin/settings/mcp', methods: POST },
   'escalated.sso.saml.metadata': { uri: 'escalated/sso/saml/metadata', methods: GET },
   'escalated.sso.saml.acs': { uri: 'escalated/sso/saml/acs', methods: POST },
   'escalated.sso.oauth.callback': { uri: 'escalated/sso/oauth/callback', methods: GET },

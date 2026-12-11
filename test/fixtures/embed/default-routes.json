@@ -2188,6 +2188,30 @@
         ]
       },
       {
+        "controller": "McpSettingsController",
+        "method": "GET",
+        "path": "/escalated/admin/settings/mcp",
+        "guards": [
+          "EscalatedAdminGuard",
+          "BrowserFormGuard"
+        ],
+        "interceptors": [
+          "InertiaInterceptor"
+        ]
+      },
+      {
+        "controller": "McpSettingsController",
+        "method": "POST",
+        "path": "/escalated/admin/settings/mcp",
+        "guards": [
+          "EscalatedAdminGuard",
+          "BrowserFormGuard"
+        ],
+        "interceptors": [
+          "InertiaInterceptor"
+        ]
+      },
+      {
         "controller": "AdminSettingsUiController",
         "method": "GET",
         "path": "/escalated/admin/settings/public-tickets",
@@ -3261,6 +3285,42 @@
         ]
       },
       {
+        "controller": "McpConnectionController",
+        "method": "GET",
+        "path": "/escalated/agent/ai-assistants",
+        "guards": [
+          "EscalatedAgentGuard",
+          "BrowserFormGuard"
+        ],
+        "interceptors": [
+          "InertiaInterceptor"
+        ]
+      },
+      {
+        "controller": "McpConnectionController",
+        "method": "POST",
+        "path": "/escalated/agent/ai-assistants/tokens",
+        "guards": [
+          "EscalatedAgentGuard",
+          "BrowserFormGuard"
+        ],
+        "interceptors": [
+          "InertiaInterceptor"
+        ]
+      },
+      {
+        "controller": "McpConnectionController",
+        "method": "DELETE",
+        "path": "/escalated/agent/ai-assistants/tokens/:token",
+        "guards": [
+          "EscalatedAgentGuard",
+          "BrowserFormGuard"
+        ],
+        "interceptors": [
+          "InertiaInterceptor"
+        ]
+      },
+      {
         "controller": "AgentAiAssistController",
         "method": "POST",
         "path": "/escalated/agent/ai/rewrite",
@@ -3963,6 +4023,16 @@
         "method": "POST",
         "path": "/escalated/api/v1/auth/validate",
         "guards": [],
+        "interceptors": []
+      },
+      {
+        "controller": "McpController",
+        "method": "ALL",
+        "path": "/escalated/api/v1/mcp",
+        "guards": [
+          "McpEndpointGuard",
+          "ApiTokenGuard"
+        ],
         "interceptors": []
       },
       {
@@ -6008,6 +6078,47 @@
           "HEAD"
         ]
       },
+      "escalated.api.mcp": {
+        "uri": "escalated/api/v1/mcp",
+        "methods": [
+          "GET",
+          "HEAD",
+          "POST",
+          "DELETE"
+        ]
+      },
+      "escalated.agent.mcp.index": {
+        "uri": "escalated/agent/ai-assistants",
+        "methods": [
+          "GET",
+          "HEAD"
+        ]
+      },
+      "escalated.agent.mcp.tokens.store": {
+        "uri": "escalated/agent/ai-assistants/tokens",
+        "methods": [
+          "POST"
+        ]
+      },
+      "escalated.agent.mcp.tokens.destroy": {
+        "uri": "escalated/agent/ai-assistants/tokens/{token}",
+        "methods": [
+          "DELETE"
+        ]
+      },
+      "escalated.admin.settings.mcp": {
+        "uri": "escalated/admin/settings/mcp",
+        "methods": [
+          "GET",
+          "HEAD"
+        ]
+      },
+      "escalated.admin.settings.mcp.update": {
+        "uri": "escalated/admin/settings/mcp",
+        "methods": [
+          "POST"
+        ]
+      },
       "escalated.sso.saml.metadata": {
         "uri": "escalated/sso/saml/metadata",
         "methods": [
@@ -7226,6 +7337,30 @@
         ]
       },
       {
+        "controller": "McpSettingsController",
+        "method": "GET",
+        "path": "/escalated/admin/settings/mcp",
+        "guards": [
+          "EscalatedAdminGuard",
+          "BrowserFormGuard"
+        ],
+        "interceptors": [
+          "InertiaInterceptor"
+        ]
+      },
+      {
+        "controller": "McpSettingsController",
+        "method": "POST",
+        "path": "/escalated/admin/settings/mcp",
+        "guards": [
+          "EscalatedAdminGuard",
+          "BrowserFormGuard"
+        ],
+        "interceptors": [
+          "InertiaInterceptor"
+        ]
+      },
+      {
         "controller": "SsoSettingsController",
         "method": "GET",
         "path": "/escalated/admin/settings/sso",
@@ -7890,6 +8025,42 @@
         ]
       },
       {
+        "controller": "McpConnectionController",
+        "method": "GET",
+        "path": "/escalated/agent/ai-assistants",
+        "guards": [
+          "EscalatedAgentGuard",
+          "BrowserFormGuard"
+        ],
+        "interceptors": [
+          "InertiaInterceptor"
+        ]
+      },
+      {
+        "controller": "McpConnectionController",
+        "method": "POST",
+        "path": "/escalated/agent/ai-assistants/tokens",
+        "guards": [
+          "EscalatedAgentGuard",
+          "BrowserFormGuard"
+        ],
+        "interceptors": [
+          "InertiaInterceptor"
+        ]
+      },
+      {
+        "controller": "McpConnectionController",
+        "method": "DELETE",
+        "path": "/escalated/agent/ai-assistants/tokens/:token",
+        "guards": [
+          "EscalatedAgentGuard",
+          "BrowserFormGuard"
+        ],
+        "interceptors": [
+          "InertiaInterceptor"
+        ]
+      },
+      {
         "controller": "AgentAiAssistController",
         "method": "POST",
         "path": "/escalated/agent/ai/rewrite",
@@ -8472,6 +8643,16 @@
         "method": "POST",
         "path": "/escalated/api/v1/auth/validate",
         "guards": [],
+        "interceptors": []
+      },
+      {
+        "controller": "McpController",
+        "method": "ALL",
+        "path": "/escalated/api/v1/mcp",
+        "guards": [
+          "McpEndpointGuard",
+          "ApiTokenGuard"
+        ],
         "interceptors": []
       },
       {
@@ -10287,6 +10468,47 @@
         "methods": [
           "GET",
           "HEAD"
+        ]
+      },
+      "escalated.api.mcp": {
+        "uri": "escalated/api/v1/mcp",
+        "methods": [
+          "GET",
+          "HEAD",
+          "POST",
+          "DELETE"
+        ]
+      },
+      "escalated.agent.mcp.index": {
+        "uri": "escalated/agent/ai-assistants",
+        "methods": [
+          "GET",
+          "HEAD"
+        ]
+      },
+      "escalated.agent.mcp.tokens.store": {
+        "uri": "escalated/agent/ai-assistants/tokens",
+        "methods": [
+          "POST"
+        ]
+      },
+      "escalated.agent.mcp.tokens.destroy": {
+        "uri": "escalated/agent/ai-assistants/tokens/{token}",
+        "methods": [
+          "DELETE"
+        ]
+      },
+      "escalated.admin.settings.mcp": {
+        "uri": "escalated/admin/settings/mcp",
+        "methods": [
+          "GET",
+          "HEAD"
+        ]
+      },
+      "escalated.admin.settings.mcp.update": {
+        "uri": "escalated/admin/settings/mcp",
+        "methods": [
+          "POST"
         ]
       },
       "escalated.sso.saml.metadata": {

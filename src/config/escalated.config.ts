@@ -652,6 +652,32 @@ export interface EscalatedModuleOptions {
   };
 
   /**
+   * The MCP server (docs/mcp.md): agents connect their own AI assistant
+   * (Claude Code, Claude Desktop, Cursor, VS Code and other MCP clients) to
+   * work tickets as themselves at `POST /escalated/api/v1/mcp`. Off by
+   * default: while it is off the endpoint and the agent's "AI assistants"
+   * page answer 404.
+   *
+   * `enabled`, `allowCustomerReplies` and `allowTicketUpdates` are fallbacks
+   * for the admin settings `mcp_enabled`, `mcp_allow_customer_replies` and
+   * `mcp_allow_ticket_updates` (Admin > Settings > MCP server): a value saved
+   * there wins.
+   */
+  mcp?: {
+    /** `mcp_enabled`. Default `ESCALATED_MCP_ENABLED`, else false. */
+    enabled?: boolean;
+    /** `mcp_allow_customer_replies`. Default `ESCALATED_MCP_ALLOW_CUSTOMER_REPLIES`, else false. */
+    allowCustomerReplies?: boolean;
+    /** `mcp_allow_ticket_updates`. Default `ESCALATED_MCP_ALLOW_TICKET_UPDATES`, else true. */
+    allowTicketUpdates?: boolean;
+    /**
+     * Browser origins, besides this app's own (and `appUrl`), allowed to call
+     * the endpoint. Desktop and command-line clients send no Origin.
+     */
+    allowedOrigins?: string[];
+  };
+
+  /**
    * Plugins built with `@escalated-dev/plugin-sdk`: pass the `definePlugin()`
    * objects. They run in this process, are listed in Admin > Plugins, and do
    * nothing until an admin activates them there. Installing one is a

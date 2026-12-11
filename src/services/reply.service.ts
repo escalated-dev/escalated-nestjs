@@ -51,7 +51,16 @@ export class ReplyService {
     return profile?.displayName ?? `User #${userId}`;
   }
 
-  async create(ticketId: number, dto: CreateReplyDto, userId: UserId): Promise<Reply> {
+  /**
+   * `options.metadata` is stored on the reply (`{ source: 'mcp' }` from the
+   * MCP server); it is never read from a request body.
+   */
+  async create(
+    ticketId: number,
+    dto: CreateReplyDto,
+    userId: UserId,
+    options: { metadata?: Record<string, unknown> | null } = {},
+  ): Promise<Reply> {
     const ticket = await this.ticketRepo.findOne({ where: { id: ticketId } });
     if (!ticket) {
       throw new NotFoundException(`Ticket #${ticketId} not found`);
@@ -63,6 +72,7 @@ export class ReplyService {
       body: dto.body,
       type: dto.type || 'reply',
       isInternal: dto.isInternal || false,
+      metadata: options.metadata ?? null,
     });
 
     const saved = await this.replyRepo.save(reply);
