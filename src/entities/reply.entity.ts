@@ -39,6 +39,14 @@ export class Reply {
   @Column({ length: 255, nullable: true })
   emailMessageId: string;
 
+  /**
+   * Where the reply came from, when not the screens or the API: `{ source:
+   * 'mcp' }` for one an agent's AI assistant wrote through the MCP server.
+   * Null for every other reply.
+   */
+  @Column({ type: 'simple-json', nullable: true })
+  metadata: Record<string, unknown> | null;
+
   @OneToMany(() => Attachment, (attachment) => attachment.reply, { eager: false })
   attachments: Attachment[];
 

@@ -14,6 +14,9 @@ export function hashApiToken(plainTextToken: string): string {
   return crypto.createHash('sha256').update(plainTextToken).digest('hex');
 }
 
+/** The kind of the tokens agents make for their AI assistants (docs/mcp.md). */
+export const MCP_TOKEN_KIND = 'mcp';
+
 @Injectable()
 export class ApiTokenService {
   constructor(
@@ -38,6 +41,8 @@ export class ApiTokenService {
     userId: UserId;
     abilities?: string[];
     expiresAt?: Date;
+    /** `mcp` for a token that works only on the MCP endpoint (docs/mcp.md). */
+    kind?: string | null;
   }): Promise<{ token: ApiToken; plainTextToken: string }> {
     const plainTextToken = crypto.randomBytes(40).toString('hex');
 
@@ -47,6 +52,7 @@ export class ApiTokenService {
       userId: data.userId,
       abilities: data.abilities || ['*'],
       expiresAt: data.expiresAt,
+      kind: data.kind ?? null,
     });
 
     const saved = await this.tokenRepo.save(token);
@@ -70,6 +76,8 @@ export class ApiTokenService {
 
     if (!token) return null;
     if (token.expiresAt && new Date(token.expiresAt) < new Date()) return null;
+    // An MCP token works only on the MCP endpoint, which uses ApiTokenGuard.
+    if (token.kind === MCP_TOKEN_KIND) return null;
 
     if (requiredAbility && !tokenHasAbility(token, requiredAbility)) {
       return null;

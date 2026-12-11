@@ -37,6 +37,21 @@ export * from './guards';
 // Events
 export * from './events/escalated.events';
 
+// MCP server (docs/mcp.md)
+export { McpServer, MCP_PROTOCOL_VERSIONS, MCP_SERVER_NAME } from './mcp/mcp-server';
+export {
+  McpSettings,
+  MCP_ENABLED,
+  MCP_ALLOW_CUSTOMER_REPLIES,
+  MCP_ALLOW_TICKET_UPDATES,
+  MCP_TOKEN_NAME_PREFIX,
+} from './mcp/mcp-settings';
+export { McpTool, McpToolDeps, mcpTools } from './mcp/mcp-tools';
+export type { McpCallContext } from './mcp/mcp-tools';
+export { TicketPresenter } from './mcp/ticket-presenter';
+export { JsonRpcError, ToolError } from './mcp/json-rpc';
+export { McpEndpointGuard } from './mcp/mcp-endpoint.guard';
+
 // Interceptors
 export { AuditLogInterceptor, AuditAction } from './interceptors/audit-log.interceptor';
 
@@ -67,6 +82,8 @@ export { RolesAndPermissions1793404800000 } from './migrations/1793404800000-Rol
 export { TwoFactor1793491200000 } from './migrations/1793491200000-TwoFactor';
 export { SsoMessageIds1793577600000 } from './migrations/1793577600000-SsoMessageIds';
 export { AgentPanelData1793664000000 } from './migrations/1793664000000-AgentPanelData';
+export { AiAssist1793750400000 } from './migrations/1793750400000-AiAssist';
+export { McpServer1793836800000 } from './migrations/1793836800000-McpServer';
 export * from './access';
 export * from './events/event-names';
 

@@ -632,6 +632,90 @@ export interface EscalatedModuleOptions {
   importAttachmentMaxKb?: number;
 
   /**
+   * AI assist (docs/ai-assist.md): Suggest reply, Summarize and Rewrite on the
+   * agent ticket page, through a provider connection an admin adds under
+   * Admin > Settings > AI assist (bring your own key). Off by default: while
+   * it is off every AI route answers 404 and nothing is sent anywhere.
+   *
+   * Every value except `timeout`, `maxContextCharacters`, `secret` and
+   * `storage` is a fallback for an admin setting (`ai_enabled`,
+   * `ai_default_connection_id`, `ai_feature_suggest_reply`, ...): a value
+   * saved on the admin page wins.
+   */
+  ai?: {
+    /** `ai_enabled`. Default `ESCALATED_AI_ENABLED`, else false. */
+    enabled?: boolean;
+    /** `ai_default_connection_id`. Default null: the oldest active connection. */
+    defaultConnectionId?: number | null;
+    /** `ai_feature_suggest_reply`. Default true. */
+    featureSuggestReply?: boolean;
+    /** `ai_feature_summarize`. Default true. */
+    featureSummarize?: boolean;
+    /** `ai_feature_rewrite`. Default true. */
+    featureRewrite?: boolean;
+    /** `ai_instructions`: added to every prompt (tone, company facts, sign-off). Default ''. */
+    instructions?: string;
+    /** `ai_include_internal_notes`. Default false. */
+    includeInternalNotes?: boolean;
+    /** `ai_include_customer_email`. Default false. */
+    includeCustomerEmail?: boolean;
+    /** `ai_knowledge_base`: up to 3 matching published articles in Suggest reply. Default true. */
+    knowledgeBase?: boolean;
+    /** `ai_max_output_tokens`. Default 800. */
+    maxOutputTokens?: number;
+    /** `ai_temperature`. Default 0.3. */
+    temperature?: number;
+    /** `ai_requests_per_minute`, per agent. Default 10. */
+    requestsPerMinute?: number;
+    /** `ai_log_content`: keep prompts and answers in the usage log, sealed. Default false. */
+    logContent?: boolean;
+    /** Seconds to wait for the provider. Default `ESCALATED_AI_TIMEOUT`, else 60. */
+    timeout?: number;
+    /** Characters of ticket text sent at most; the oldest messages go first. Default 24000. */
+    maxContextCharacters?: number;
+    /**
+     * Key that seals provider API keys (and logged content) at rest. Default
+     * `ESCALATED_AI_SECRET`, else `twoFactor.secret`,
+     * `ESCALATED_TWO_FACTOR_SECRET`, `guestAccess.secret`,
+     * `ESCALATED_GUEST_ACCESS_SECRET`, then `inbound.replySecret`. Keep it
+     * stable: keys sealed with another one cannot be read. Without any, only
+     * connections without an API key (local servers) can be saved.
+     */
+    secret?: string;
+    /**
+     * Where the per-agent rate limit counts. Default: the in-memory
+     * `@nestjs/throttler` storage, which is per process.
+     */
+    storage?: ThrottlerStorage;
+  };
+
+  /**
+   * The MCP server (docs/mcp.md): agents connect their own AI assistant
+   * (Claude Code, Claude Desktop, Cursor, VS Code and other MCP clients) to
+   * work tickets as themselves at `POST /escalated/api/v1/mcp`. Off by
+   * default: while it is off the endpoint and the agent's "AI assistants"
+   * page answer 404.
+   *
+   * `enabled`, `allowCustomerReplies` and `allowTicketUpdates` are fallbacks
+   * for the admin settings `mcp_enabled`, `mcp_allow_customer_replies` and
+   * `mcp_allow_ticket_updates` (Admin > Settings > MCP server): a value saved
+   * there wins.
+   */
+  mcp?: {
+    /** `mcp_enabled`. Default `ESCALATED_MCP_ENABLED`, else false. */
+    enabled?: boolean;
+    /** `mcp_allow_customer_replies`. Default `ESCALATED_MCP_ALLOW_CUSTOMER_REPLIES`, else false. */
+    allowCustomerReplies?: boolean;
+    /** `mcp_allow_ticket_updates`. Default `ESCALATED_MCP_ALLOW_TICKET_UPDATES`, else true. */
+    allowTicketUpdates?: boolean;
+    /**
+     * Browser origins, besides this app's own (and `appUrl`), allowed to call
+     * the endpoint. Desktop and command-line clients send no Origin.
+     */
+    allowedOrigins?: string[];
+  };
+
+  /**
    * Plugins built with `@escalated-dev/plugin-sdk`: pass the `definePlugin()`
    * objects. They run in this process, are listed in Admin > Plugins, and do
    * nothing until an admin activates them there. Installing one is a

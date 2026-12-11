@@ -37,6 +37,13 @@ export class ApiToken {
   @Column({ default: true })
   isActive: boolean;
 
+  /**
+   * Null for an ordinary API token. `mcp` for one an agent made on the
+   * "AI assistants" page: it works only on the MCP endpoint (docs/mcp.md).
+   */
+  @Column({ type: 'varchar', length: 32, nullable: true })
+  kind: string | null;
+
   @CreateDateColumn()
   createdAt: Date;
 

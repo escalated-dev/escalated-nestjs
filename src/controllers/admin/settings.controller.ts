@@ -104,6 +104,16 @@ export class AdminSettingsController {
         departments: await this.ui!.departmentOptions(),
         update_url: routeUrl('escalated.admin.settings.update'),
         scheduler: (await this.heartbeat?.status()) ?? null,
+        // Settings with a page of their own, listed on this one.
+        setting_pages: [
+          {
+            key: 'mcp',
+            label: 'MCP server',
+            description:
+              'Let agents connect AI assistants such as Claude, Cursor or VS Code to work tickets as themselves.',
+            url: routeUrl('escalated.admin.settings.mcp'),
+          },
+        ],
       });
     }
     return this.settingsService.getAll(group);
