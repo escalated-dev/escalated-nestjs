@@ -54,6 +54,14 @@ export {
 } from './widget-origins.service';
 export { WidgetMetadata, sanitizeWidgetMetadata } from './widget-metadata';
 export { EmailService } from './email/email.service';
+export type { SendTicketNotificationInput } from './email/email.service';
+export { TicketMailRecipients } from './email/ticket-mail-recipients.service';
+export type { MailRecipient } from './email/ticket-mail-recipients.service';
+export {
+  NOTIFY_AGENTS_BY_EMAIL,
+  NOTIFY_REQUESTERS_BY_EMAIL,
+  ticketMailSwitches,
+} from './email/ticket-mail-settings';
 export { PostmarkInboundParser } from './email/postmark-parser.service';
 export { MailgunInboundParser } from './email/mailgun-parser.service';
 export { SESInboundParser, SESSubscriptionConfirmationError } from './email/ses-parser.service';
@@ -64,3 +72,13 @@ export * from './ticket-reads.service';
 export * from './customer-presence.service';
 export * from './agent-status.service';
 export * from './agent-notifications.service';
+export { AiSettings, AI_FEATURES, AI_SETTING_KEYS } from './ai/ai-settings';
+export type { AiFeature, AiPageProp, AiSettingValues } from './ai/ai-settings';
+export { AiSecrets } from './ai/ai-secrets';
+export { AiHttpClient, AiHttpError } from './ai/ai-http';
+export type { AiHttpRequest, AiHttpResponse } from './ai/ai-http';
+export { AiDrivers, AiProviderError, AI_DRIVERS } from './ai/ai-drivers';
+export type { AiDriverName, AiEndpoint, AiResult } from './ai/ai-drivers';
+export { TicketContext } from './ai/ticket-context';
+export { AiAssistService, REWRITE_ACTIONS, fence } from './ai/ai-assist.service';
+export type { RewriteAction } from './ai/ai-assist.service';

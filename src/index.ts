@@ -82,6 +82,7 @@ export { RolesAndPermissions1793404800000 } from './migrations/1793404800000-Rol
 export { TwoFactor1793491200000 } from './migrations/1793491200000-TwoFactor';
 export { SsoMessageIds1793577600000 } from './migrations/1793577600000-SsoMessageIds';
 export { AgentPanelData1793664000000 } from './migrations/1793664000000-AgentPanelData';
+export { AiAssist1793750400000 } from './migrations/1793750400000-AiAssist';
 export { McpServer1793836800000 } from './migrations/1793836800000-McpServer';
 export * from './access';
 export * from './events/event-names';

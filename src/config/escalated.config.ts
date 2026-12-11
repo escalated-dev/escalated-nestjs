@@ -209,6 +209,46 @@ export interface EscalatedModuleOptions {
   };
 
   /**
+   * Ticket notification email (docs/getting-started.md, "Ticket notification
+   * email"). The confirmation and agent-reply emails a ticket's contact has
+   * always received are not affected by these switches.
+   */
+  notifications?: {
+    /**
+     * Email agents: a new ticket's assignee, the assignee and followers of a
+     * replied ticket, a newly assigned agent, and followers when the status
+     * changes. Default false. The admin setting `notify_agents_by_email` wins
+     * over this; env `ESCALATED_NOTIFY_AGENTS_BY_EMAIL` is read when neither is set.
+     */
+    agentsByEmail?: boolean;
+    /**
+     * Email requesters about status changes, and requesters who are host users
+     * (not contacts) about their new tickets and agents' replies. Default false.
+     * The admin setting `notify_requesters_by_email` wins over this; env
+     * `ESCALATED_NOTIFY_REQUESTERS_BY_EMAIL` is read when neither is set.
+     */
+    requestersByEmail?: boolean;
+    /**
+     * Email addresses (and names) for host user ids. Escalated owns no users.
+     * Default: `ui.resolveUsers`. Without either, only contacts are mailed.
+     */
+    resolveUsers?: (
+      ids: UserId[],
+    ) =>
+      | Array<{ id: UserId; name?: string | null; email?: string | null }>
+      | Promise<Array<{ id: UserId; name?: string | null; email?: string | null }>>;
+    /**
+     * The ticket link in a notification. Default: the agent or customer
+     * ticket screen under `appUrl` when the UI is on, and for a contact the
+     * guest link the confirmation email uses. Return null for no link.
+     */
+    ticketUrl?: (
+      ticket: { id: number; referenceNumber: string },
+      recipient: { userId: UserId | null; isAgent: boolean; email: string },
+    ) => string | null | Promise<string | null>;
+  };
+
+  /**
    * Default guest identity policy for public (anonymous) ticket submission.
    *   - `unassigned`: ticket.requesterId = 0. Contact carries the identity.
    *   - `guest_user`: ticket.requesterId = guestUserId (single shared host user).
@@ -552,6 +592,64 @@ export interface EscalatedModuleOptions {
 
   /** Caps one imported attachment, in KB. Default: Laravel's live-upload limit, 10240. */
   importAttachmentMaxKb?: number;
+
+  /**
+   * AI assist (docs/ai-assist.md): Suggest reply, Summarize and Rewrite on the
+   * agent ticket page, through a provider connection an admin adds under
+   * Admin > Settings > AI assist (bring your own key). Off by default: while
+   * it is off every AI route answers 404 and nothing is sent anywhere.
+   *
+   * Every value except `timeout`, `maxContextCharacters`, `secret` and
+   * `storage` is a fallback for an admin setting (`ai_enabled`,
+   * `ai_default_connection_id`, `ai_feature_suggest_reply`, ...): a value
+   * saved on the admin page wins.
+   */
+  ai?: {
+    /** `ai_enabled`. Default `ESCALATED_AI_ENABLED`, else false. */
+    enabled?: boolean;
+    /** `ai_default_connection_id`. Default null: the oldest active connection. */
+    defaultConnectionId?: number | null;
+    /** `ai_feature_suggest_reply`. Default true. */
+    featureSuggestReply?: boolean;
+    /** `ai_feature_summarize`. Default true. */
+    featureSummarize?: boolean;
+    /** `ai_feature_rewrite`. Default true. */
+    featureRewrite?: boolean;
+    /** `ai_instructions`: added to every prompt (tone, company facts, sign-off). Default ''. */
+    instructions?: string;
+    /** `ai_include_internal_notes`. Default false. */
+    includeInternalNotes?: boolean;
+    /** `ai_include_customer_email`. Default false. */
+    includeCustomerEmail?: boolean;
+    /** `ai_knowledge_base`: up to 3 matching published articles in Suggest reply. Default true. */
+    knowledgeBase?: boolean;
+    /** `ai_max_output_tokens`. Default 800. */
+    maxOutputTokens?: number;
+    /** `ai_temperature`. Default 0.3. */
+    temperature?: number;
+    /** `ai_requests_per_minute`, per agent. Default 10. */
+    requestsPerMinute?: number;
+    /** `ai_log_content`: keep prompts and answers in the usage log, sealed. Default false. */
+    logContent?: boolean;
+    /** Seconds to wait for the provider. Default `ESCALATED_AI_TIMEOUT`, else 60. */
+    timeout?: number;
+    /** Characters of ticket text sent at most; the oldest messages go first. Default 24000. */
+    maxContextCharacters?: number;
+    /**
+     * Key that seals provider API keys (and logged content) at rest. Default
+     * `ESCALATED_AI_SECRET`, else `twoFactor.secret`,
+     * `ESCALATED_TWO_FACTOR_SECRET`, `guestAccess.secret`,
+     * `ESCALATED_GUEST_ACCESS_SECRET`, then `inbound.replySecret`. Keep it
+     * stable: keys sealed with another one cannot be read. Without any, only
+     * connections without an API key (local servers) can be saved.
+     */
+    secret?: string;
+    /**
+     * Where the per-agent rate limit counts. Default: the in-memory
+     * `@nestjs/throttler` storage, which is per process.
+     */
+    storage?: ThrottlerStorage;
+  };
 
   /**
    * The MCP server (docs/mcp.md): agents connect their own AI assistant

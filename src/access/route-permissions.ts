@@ -87,6 +87,9 @@ export const ROUTE_PERMISSIONS: readonly PermissionEntry[] = [
   ['POST', `${STAFF}/tickets/*/assign`, ['ticket.assign']],
   ['POST', `${STAFF}/tickets/*/follow`, VIEW],
   ['POST', `${G}/tickets/*/{read,unread}`, VIEW],
+  // AI assist: any agent who can see the ticket (docs/ai-assist.md).
+  ['POST', `${G}/tickets/*/ai/{suggest-reply,summarize}`, VIEW],
+  ['POST', `${G}/ai/rewrite`, VIEW],
   ['POST', `${STAFF}/tickets/*/macro`, ['macro.view', 'ticket.edit']],
   ['POST', `${STAFF}/tickets/*/reply`, ['reply.create']],
   ['POST', `${STAFF}/tickets/*/note`, ['reply.create_internal']],

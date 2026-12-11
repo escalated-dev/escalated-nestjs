@@ -129,6 +129,101 @@ describe('EmailService', () => {
     });
   });
 
+  describe('sendTicketNotification', () => {
+    const agent = { email: 'ann@example.com', name: 'Ann', userId: 21, isAgent: true };
+    const ticket = { id: 55, referenceNumber: 'TK-XYZ', subject: 'Help', priority: 'high' };
+
+    it('sends one message to the one recipient with the signed Reply-To', async () => {
+      await service.sendTicketNotification({
+        kind: 'assigned',
+        recipient: agent,
+        ticket,
+        url: null,
+      });
+
+      expect(mailer.sendMail).toHaveBeenCalledTimes(1);
+      const args = mailer.sendMail.mock.calls[0][0];
+      expect(args.to).toBe('ann@example.com');
+      expect(args.from).toBe('support@example.com');
+      expect(args.replyTo).toMatch(/^reply\+55\.[a-f0-9]{8}@reply\.example\.com$/);
+      expect(args.headers['X-Escalated-Ticket-Id']).toBe('55');
+      expect(args.headers['In-Reply-To']).toBe('<ticket-55@reply.example.com>');
+      expect(args.headers['References']).toBe('<ticket-55@reply.example.com>');
+      expect(args.headers['Message-ID']).toBeUndefined();
+      expect(args.headers['Auto-Submitted']).toBe('auto-generated');
+    });
+
+    it('roots a new ticket at the ticket Message-ID and gives a reply its own', async () => {
+      await service.sendTicketNotification({
+        kind: 'new_ticket',
+        recipient: agent,
+        ticket: { ...ticket, description: 'Body' },
+        url: null,
+      });
+      await service.sendTicketNotification({
+        kind: 'reply',
+        recipient: agent,
+        ticket,
+        reply: { id: 3, body: 'Customer words', fromCustomer: true },
+        url: 'https://app.example.com/escalated/agent/tickets/TK-XYZ',
+      });
+
+      const [created, replied] = mailer.sendMail.mock.calls.map((call) => call[0]);
+      expect(created.headers['Message-ID']).toBe('<ticket-55@reply.example.com>');
+      expect(created.headers['In-Reply-To']).toBeUndefined();
+      expect(created.subject).toBe('[TK-XYZ] New ticket: Help');
+      expect(replied.headers['Message-ID']).toBe('<ticket-55-reply-3@reply.example.com>');
+      expect(replied.headers['In-Reply-To']).toBe('<ticket-55@reply.example.com>');
+      expect(replied.headers['Auto-Submitted']).toBeUndefined();
+      expect(replied.text).toContain('Customer words');
+      expect(replied.html).toContain(
+        '<a href="https://app.example.com/escalated/agent/tickets/TK-XYZ">',
+      );
+    });
+
+    it('escapes what people wrote in the HTML part', async () => {
+      await service.sendTicketNotification({
+        kind: 'reply',
+        recipient: { ...agent, name: '<b>Ann</b>' },
+        ticket: { ...ticket, subject: 'a & b' },
+        reply: { id: 3, body: '<script>alert(1)</script>', fromCustomer: true },
+        url: 'https://x.test/?a="b"',
+      });
+      const args = mailer.sendMail.mock.calls[0][0];
+      expect(args.html).not.toContain('<script>');
+      expect(args.html).not.toContain('<b>Ann</b>');
+      expect(args.html).toContain('&lt;script&gt;');
+      expect(args.html).toContain('href="https://x.test/?a=&quot;b&quot;"');
+    });
+
+    it('leaves threading and Reply-To out without inbound settings', async () => {
+      await buildService({ ...baseOptions, inbound: undefined });
+      await service.sendTicketNotification({
+        kind: 'reply',
+        recipient: agent,
+        ticket,
+        reply: { id: 3, body: 'x' },
+        url: null,
+      });
+      const args = mailer.sendMail.mock.calls[0][0];
+      expect(args.replyTo).toBeUndefined();
+      expect(args.headers['Message-ID']).toBeUndefined();
+      expect(args.headers['In-Reply-To']).toBeUndefined();
+      expect(args.headers['X-Escalated-Ticket-Id']).toBe('55');
+    });
+
+    it('is a no-op without a mail transport', async () => {
+      await buildService({ appName: 'X' });
+      await service.sendTicketNotification({
+        kind: 'assigned',
+        recipient: agent,
+        ticket,
+        url: null,
+      });
+      expect(mailer.sendMail).not.toHaveBeenCalled();
+    });
+  });
+
   describe('when mail is not configured', () => {
     it('is a no-op without throwing', async () => {
       await buildService({ appName: 'X' }); // no mail config
