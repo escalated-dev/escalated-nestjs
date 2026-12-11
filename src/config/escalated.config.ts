@@ -205,7 +205,45 @@ export interface EscalatedModuleOptions {
     replyDomain: string;
     replySecret: string;
     webhookSecret: string;
-    provider?: 'postmark' | 'mailgun' | 'sendgrid';
+    provider?: 'postmark' | 'mailgun' | 'ses' | 'sendgrid';
+    /**
+     * Agent replies by email (docs/agent-email-replies.md): staff answer a
+     * ticket notification from their own mailbox and the reply posts on the
+     * ticket. Off by default. Each value can be changed on Admin > Settings;
+     * a saved setting wins over these, and these over the `ESCALATED_*` env
+     * variables named in the docs.
+     */
+    agentReplies?: {
+      /** Default false. Needs `replySecret`, `replyDomain` and `ticketAccess.resolveUser`. */
+      enabled?: boolean;
+      /** DMARC, or aligned SPF and DKIM, must pass. Default true. */
+      requireAuthentication?: boolean;
+      /** Sender domains allowed to reply, e.g. ['example.com']. Default: any. */
+      allowedDomains?: string[] | string;
+      /** Email the staff member when their reply is rejected (3 an hour at most). Default true. */
+      notifyOnRejection?: boolean;
+      /**
+       * Authentication-Results authserv-ids to trust (your receiving server's
+       * name, e.g. 'mx.example.com'). Postmark and Mailgun replies need one to
+       * pass sender authentication; SES does not. Default: none.
+       */
+      trustedAuthservIds?: string[] | string;
+    };
+    /**
+     * What an emailed reply does to a resolved or closed ticket: 'always'
+     * reopens both, 'resolved_only' reopens a resolved ticket and leaves a
+     * closed one, 'never' leaves the status alone. Defaults: requester
+     * 'never' (inbound replies have never reopened tickets here), agent 'never'.
+     */
+    reopenOnReply?: {
+      requester?: 'always' | 'resolved_only' | 'never';
+      agent?: 'always' | 'resolved_only' | 'never';
+    };
+    /**
+     * Cut quoted history from a requester's emailed reply before it is saved.
+     * An agent's emailed reply is always cut. Default false.
+     */
+    stripQuotedRequesterReplies?: boolean;
   };
 
   /**

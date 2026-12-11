@@ -62,6 +62,17 @@ export {
   NOTIFY_REQUESTERS_BY_EMAIL,
   ticketMailSwitches,
 } from './email/ticket-mail-settings';
+export {
+  InboundEmailSettings,
+  REOPEN_MODES,
+  REPLY_BY_EMAIL_SETTING_KEYS,
+  AGENT_REPLY_SETTING_KEYS,
+} from './email/inbound-email-settings';
+export type { ReopenMode } from './email/inbound-email-settings';
+export { AgentReplyAddresses } from './email/agent-reply-addresses.service';
+export { InboundReplyReopener } from './email/inbound-reply-reopener.service';
+export { AgentEmailReplyService } from './email/agent-email-reply.service';
+export type { SenderAuthenticationResult } from './email/sender-authentication';
 export { PostmarkInboundParser } from './email/postmark-parser.service';
 export { MailgunInboundParser } from './email/mailgun-parser.service';
 export { SESInboundParser, SESSubscriptionConfirmationError } from './email/ses-parser.service';

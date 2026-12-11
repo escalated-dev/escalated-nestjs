@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Ticket } from '../../entities/ticket.entity';
@@ -8,12 +8,18 @@ import { TicketService } from '../ticket.service';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../../config/escalated.config';
 import type { ParsedInboundEmail } from './inbound-parser.interface';
 import { parseTicketIdFromMessageId, verifyReplyTo } from './message-id';
+import { AgentEmailReplyService } from './agent-email-reply.service';
+import { InboundEmailSettings } from './inbound-email-settings';
+import { InboundReplyReopener } from './inbound-reply-reopener.service';
+import { stripQuotedText } from './quoted-reply';
 
 export interface InboundRouteResult {
-  outcome: 'reply_added' | 'ticket_created' | 'ignored' | 'error';
+  outcome: 'reply_added' | 'ticket_created' | 'ignored' | 'rejected' | 'error';
   matchedTicketId?: number;
   createdTicketId?: number;
   createdReplyId?: number;
+  /** For `rejected` (agent replies by email): the reason code, also in `error`. */
+  reason?: string;
   error?: string;
 }
 
@@ -36,6 +42,13 @@ export interface InboundRouteResult {
  * Anything else, including a sender who is not the requester, resolves or
  * creates a Contact and opens a new ticket, so mail is never dropped.
  *
+ * Agent replies by email (off by default): a message sent to a staff
+ * member's own signed Reply-To is handed to AgentEmailReplyService before any
+ * of the above, and either posts as that staff member or is rejected; it never
+ * opens a ticket. A requester's reply has quoted history cut when
+ * `strip_quoted_requester_replies` is on, and reopens a solved ticket as
+ * `reopen_on_requester_reply` says (default `never`, as before).
+ *
  * Malformed (no `from` address) → ignored.
  */
 @Injectable()
@@ -49,11 +62,20 @@ export class InboundRouterService {
     private readonly ticketService: TicketService,
     @Inject(ESCALATED_OPTIONS)
     private readonly options: EscalatedModuleOptions,
+    @Optional() private readonly agentReplies?: AgentEmailReplyService,
+    @Optional() private readonly replySettings?: InboundEmailSettings,
+    @Optional() private readonly reopener?: InboundReplyReopener,
   ) {}
 
   async route(parsed: ParsedInboundEmail): Promise<InboundRouteResult> {
     if (!parsed.from) {
       return { outcome: 'ignored' };
+    }
+
+    // A reply sent to a staff member's own Reply-To: handled completely there.
+    const agentAddress = (await this.agentReplies?.agentAddress(parsed)) ?? null;
+    if (agentAddress !== null && this.agentReplies) {
+      return this.agentReplies.process(parsed, agentAddress);
     }
 
     const ticket = await this.resolveTicket(parsed);
@@ -134,9 +156,10 @@ export class InboundRouterService {
       // against the ticket, and the From header is never used as identity.
       const reply = await this.replyService.create(
         ticketId,
-        { body: parsed.textBody, type: 'reply' },
+        { body: await this.requesterBody(parsed), type: 'reply' },
         ticket.requesterId,
       );
+      await this.reopener?.afterReply(ticket, 'requester', ticket.requesterId);
       return {
         outcome: 'reply_added',
         matchedTicketId: ticketId,
@@ -146,6 +169,18 @@ export class InboundRouterService {
       this.logger.error(`inbound reply on ticket #${ticketId} failed: ${this.msg(err)}`);
       return { outcome: 'error', matchedTicketId: ticketId, error: this.msg(err) };
     }
+  }
+
+  /**
+   * The requester's text (the plain-text body, as always), with quoted history
+   * cut while `strip_quoted_requester_replies` is on. Kept whole when nothing
+   * would be left.
+   */
+  private async requesterBody(parsed: ParsedInboundEmail): Promise<string> {
+    if (!parsed.textBody || !(await this.replySettings?.stripQuotedRequesterReplies())) {
+      return parsed.textBody;
+    }
+    return stripQuotedText(parsed.textBody);
   }
 
   private async createTicket(parsed: ParsedInboundEmail): Promise<InboundRouteResult> {

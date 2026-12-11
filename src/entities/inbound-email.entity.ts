@@ -1,6 +1,12 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
-export type InboundEmailOutcome = 'reply_added' | 'ticket_created' | 'ignored' | 'error';
+export type InboundEmailOutcome =
+  | 'reply_added'
+  | 'ticket_created'
+  | 'ignored'
+  /** An agent's emailed reply that failed a check; the reason code is in `error`. */
+  | 'rejected'
+  | 'error';
 
 /**
  * Audit log for every inbound email webhook call, successful or not.

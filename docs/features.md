@@ -21,6 +21,7 @@
 - **Saved Views** -- Personal and shared filtered views
 - **Widget API** -- Public endpoints for embeddable support widget with rate limiting
 - **Public Ticket System** -- Unauthenticated submission via widget form or inbound email, Contact-based identity with email dedupe, configurable guest policy, signed Reply-To for threaded email conversations
+- **Agent replies by email** -- Off by default. Staff answer a ticket notification from their own mailbox; a signed per-agent Reply-To, the stored address and sender authentication confirm who sent it, `#note` makes an internal note, and anything that fails is rejected with a notice. See [agent-email-replies.md](agent-email-replies.md)
 - **Workflow Engine** -- Admin-configured rules fire on ticket/reply events (conditions + actions: assign, tag, set priority/status/department, insert canned reply, etc.); evaluation logs per execution
 - **Access control** -- Roles & permissions, two-factor authentication and single sign-on (SAML, OAuth 2 / OIDC, JWT) as install-level switches (`access.rolesPermissions`, `access.twoFactor`, `access.sso`), enforced on every admin and agent route when on and hidden when off (see [docs/access-control.md](access-control.md))
 - **Plugins** -- `@escalated-dev/plugin-sdk` plugins registered in the module run in-process, with Admin > Plugins, plugin pages, endpoints and webhooks (see [docs/plugins.md](plugins.md))

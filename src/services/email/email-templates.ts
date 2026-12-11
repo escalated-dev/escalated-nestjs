@@ -1,3 +1,5 @@
+import { replyMarkerLine } from './quoted-reply';
+
 export interface RenderedEmail {
   subject: string;
   html: string;
@@ -10,6 +12,8 @@ export interface TicketCreatedData {
   appName: string;
   appUrl?: string;
   guestAccessToken: string;
+  /** Start with the "reply above this line" marker (replies by email). */
+  marker?: boolean;
 }
 
 export interface ReplyPostedData {
@@ -19,6 +23,8 @@ export interface ReplyPostedData {
   appName: string;
   appUrl?: string;
   guestAccessToken: string;
+  /** Start with the "reply above this line" marker (replies by email). */
+  marker?: boolean;
 }
 
 export interface SignupInviteData {
@@ -38,6 +44,25 @@ function escape(s: string): string {
   return s.replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'));
 }
 
+/** What staff copies with their own Reply-To say about answering by email. */
+export const AGENT_REPLY_HINT =
+  'Reply to this email to answer the customer, or start with #note for an internal note.';
+
+/**
+ * The lines that start a notification while replies by email are on: the
+ * marker the inbound side cuts at, and for a staff copy with its own Reply-To
+ * the hint. Empty (so mail is unchanged) while both are off.
+ */
+function replyLead(marker: boolean | undefined, hint: boolean | undefined) {
+  const lines: string[] = [];
+  if (marker) lines.push(replyMarkerLine());
+  if (hint) lines.push(AGENT_REPLY_HINT);
+  return {
+    text: lines.map((line) => `${line}${LINE}`).join(''),
+    html: lines.map((line) => `<p style="color:#888;font-size:12px">${escape(line)}</p>`).join(''),
+  };
+}
+
 function htmlWrap(inner: string): string {
   return `<!doctype html><html><body style="font-family:system-ui,sans-serif;max-width:600px;margin:0 auto;padding:20px;color:#222">${inner}</body></html>`;
 }
@@ -49,9 +74,11 @@ export function renderTicketCreated(data: TicketCreatedData): RenderedEmail {
     appUrl && guestAccessToken
       ? `${appUrl}/tickets/${ticket.id}?guest_token=${guestAccessToken}`
       : null;
+  const lead = replyLead(data.marker, false);
 
   const subject = `[${ticket.referenceNumber}] We received your request — ${ticket.subject}`;
   const text =
+    lead.text +
     `${greeting(contact.name)}${LINE}` +
     `Thanks for reaching out to ${appName}. We've received your request and will get back to you soon.${LINE}` +
     `Reference: ${ticket.referenceNumber}${LINE}` +
@@ -61,7 +88,8 @@ export function renderTicketCreated(data: TicketCreatedData): RenderedEmail {
     `— ${appName}`;
 
   const html = htmlWrap(
-    `<p>${greeting(contact.name)}</p>` +
+    lead.html +
+      `<p>${greeting(contact.name)}</p>` +
       `<p>Thanks for reaching out to <strong>${escape(appName)}</strong>. We've received your request and will get back to you soon.</p>` +
       `<p><strong>Reference:</strong> ${escape(ticket.referenceNumber)}<br/>` +
       `<strong>Subject:</strong> ${escape(ticket.subject)}</p>` +
@@ -81,8 +109,11 @@ export function renderReplyPosted(data: ReplyPostedData): RenderedEmail {
       ? `${appUrl}/tickets/${ticket.id}?guest_token=${guestAccessToken}`
       : null;
 
+  const lead = replyLead(data.marker, false);
+
   const subject = `[${ticket.referenceNumber}] Re: ${ticket.subject}`;
   const text =
+    lead.text +
     `${greeting(contact.name)}${LINE}` +
     `We've posted a reply on your ticket.${LINE}` +
     `${reply.body}${LINE}` +
@@ -90,7 +121,8 @@ export function renderReplyPosted(data: ReplyPostedData): RenderedEmail {
     `— ${appName}`;
 
   const html = htmlWrap(
-    `<p>${greeting(contact.name)}</p>` +
+    lead.html +
+      `<p>${greeting(contact.name)}</p>` +
       `<p>We've posted a reply on your ticket.</p>` +
       `<blockquote style="border-left:3px solid #ddd;padding-left:12px;color:#555">${escape(reply.body).replace(/\n/g, '<br/>')}</blockquote>` +
       (portalLink ? `<p><a href="${portalLink}">View the full conversation</a></p>` : '') +
@@ -138,6 +170,10 @@ export interface TicketNotificationData {
   status?: { from: string | null; to: string };
   appName: string;
   url: string | null;
+  /** Start with the "reply above this line" marker (replies by email). */
+  marker?: boolean;
+  /** This staff copy carries the recipient's own Reply-To: say they can answer by email. */
+  agentReplyHint?: boolean;
 }
 
 function escapeHtml(s: string): string {
@@ -207,8 +243,10 @@ export function renderTicketNotification(data: TicketNotificationData): Rendered
 
   facts.unshift(['Reference', ref]);
   const linkLabel = kind === 'reply' ? 'View the full conversation' : 'View the ticket';
+  const lead = replyLead(data.marker, data.agentReplyHint);
 
   const text =
+    lead.text +
     `${greeting(recipient.name)}${LINE}` +
     `${intro}${LINE}` +
     facts.map(([label, value]) => `${label}: ${value}`).join('\n') +
@@ -218,7 +256,8 @@ export function renderTicketNotification(data: TicketNotificationData): Rendered
     `${appName}`;
 
   const html = htmlWrap(
-    `<p>${escapeHtml(greeting(recipient.name))}</p>` +
+    lead.html +
+      `<p>${escapeHtml(greeting(recipient.name))}</p>` +
       `<p>${escapeHtml(intro)}</p>` +
       `<p>${facts.map(([label, value]) => `<strong>${escapeHtml(label)}:</strong> ${escapeHtml(value)}`).join('<br/>')}</p>` +
       (quote ? quoteHtml(quote) : '') +
@@ -226,5 +265,44 @@ export function renderTicketNotification(data: TicketNotificationData): Rendered
       `<p style="color:#888;font-size:12px">${escapeHtml(appName)}</p>`,
   );
 
+  return { subject, html, text };
+}
+
+/** Why an agent's emailed reply did not post, as the notice words it. */
+export const AGENT_REPLY_REJECTION_REASONS: Record<string, string> = {
+  sender_mismatch: 'it was sent from an address that does not match your account.',
+  not_authenticated:
+    'your mail server did not prove the message came from your domain (DMARC, or SPF and DKIM, did not pass).',
+  authentication_not_configured:
+    'sender checks for replies by email are not set up yet. An administrator needs to finish the setup under Settings > Replies by Email.',
+  domain_not_allowed: 'replies by email are not accepted from your email domain.',
+  no_access: 'you no longer have access to this ticket.',
+  ticket_not_found: 'the ticket no longer exists.',
+  empty_body: 'no new text was found above the quoted message.',
+};
+
+export interface AgentReplyRejectedData {
+  reference: string;
+  reason: string;
+  url: string | null;
+  appName: string;
+}
+
+/** The notice a staff member gets when their emailed reply is rejected. */
+export function renderAgentReplyRejected(data: AgentReplyRejectedData): RenderedEmail {
+  const { reference, url, appName } = data;
+  const reason = AGENT_REPLY_REJECTION_REASONS[data.reason] ?? 'it could not be accepted.';
+  const subject = `Your reply to ${reference} did not post`;
+  const intro = `Your emailed reply to ticket ${reference} did not post: ${reason}`;
+  const next = 'Open the ticket to reply there instead.';
+
+  const text =
+    `${intro}${LINE}` + `${next}${LINE}` + (url ? `View Ticket: ${url}${LINE}` : '') + appName;
+  const html = htmlWrap(
+    `<p>${escapeHtml(intro)}</p>` +
+      `<p>${escapeHtml(next)}</p>` +
+      (url ? `<p><a href="${escapeHtml(url)}">View Ticket</a></p>` : '') +
+      `<p style="color:#888;font-size:12px">${escapeHtml(appName)}</p>`,
+  );
   return { subject, html, text };
 }

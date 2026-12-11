@@ -175,7 +175,7 @@ Then add `EscalatedModule.forRoot()` to your `AppModule` with your own `adminGua
 
 - [All features](docs/features.md) · [Getting started](docs/getting-started.md) · [The screens (Inertia UI)](docs/ui.md)
 - [API reference](docs/api.md) · [Events and extension points](docs/extending.md) · [Workflows](docs/workflows.md)
-- [Agent panel](docs/agent-panel.md) · [Access control](docs/access-control.md) · [Ticket access and routing](docs/ticket-access-and-routing.md)
+- [Agent panel](docs/agent-panel.md) · [Agent replies by email](docs/agent-email-replies.md) · [Access control](docs/access-control.md) · [Ticket access and routing](docs/ticket-access-and-routing.md)
 - [Embedding the widget](docs/embedding-the-widget.md) · [Embedding the admin](docs/embedding-admin.md) · [Guest access](docs/guest-access.md)
 - [AI assist](docs/ai-assist.md) · [MCP server](docs/mcp.md) · [Plugins](docs/plugins.md) · [Newsletters](docs/newsletters.md) · [Development](docs/development.md) · [Dependency audit](docs/dependency-audit.md)
 
