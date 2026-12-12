@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Deactivating an Escalated agent profile stops its owner's issued tokens on the API, MCP endpoint and attachment downloads.
+
+- Staff receive ticket email only while they can see the ticket under the configured department and account rules. This applies to new tickets, public replies, assignments and status changes.
+
 - With `inbound.provider: 'ses'`, the inbound webhook now verifies the Amazon SNS signature of every request (SignatureVersion 1 and 2, certificate fetched only over https from `sns.<region>.amazonaws.com`, no redirects, 10 second timeout) and refuses one that fails with 403. The SES receipt verdicts that agent replies by email trust are only as good as this check. Genuine SNS deliveries pass unchanged; the host needs outbound https to Amazon SNS. `inbound.ses.verifySignature: false` turns the check off. An SNS envelope the host's body parser leaves as JSON text (SNS posts it as text/plain) is now read too.
 - An @mention notifies only agents who can see the ticket. With department or account visibility on, a mentioned agent outside it no longer gets a `mention` notification naming the ticket.
 - The per-agent AI assist rate limit now blocks for the rest of the minute once exceeded, so it also holds with throttler storages that do not enforce a zero block duration.

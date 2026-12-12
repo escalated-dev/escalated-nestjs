@@ -149,14 +149,14 @@ export class TicketAccess {
     return id == null ? null : this.resolveUser(id);
   }
 
-  async allows(actor: TicketActor | null, ticket: Ticket): Promise<boolean> {
+  async allows(actor: TicketActor | null, ticket: Pick<Ticket, 'id'>): Promise<boolean> {
     if (!this.restricted(actor)) return true;
     return this.withActor(actor, () =>
       this.source.getRepository(Ticket).existsBy({ id: ticket.id }),
     );
   }
 
-  async allowsAgent(id: UserId, ticket: Ticket): Promise<boolean> {
+  async allowsAgent(id: UserId, ticket: Pick<Ticket, 'id'>): Promise<boolean> {
     if (!this.enabled()) return true;
     const actor = await this.resolveUser(id);
     return !!actor && (actor.isAgent || actor.isAdmin) && this.allows(actor, ticket);
