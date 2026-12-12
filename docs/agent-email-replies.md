@@ -46,16 +46,16 @@ EscalatedModule.forRoot({
 Every option can be changed on the Settings page. A value saved there wins
 over the module option, and the module option over the environment.
 
-| Setting key | Module option (`inbound.`) | Env | Default |
-|---|---|---|---|
-| `agent_replies_enabled` | `agentReplies.enabled` | `ESCALATED_AGENT_EMAIL_REPLIES` | `false` |
-| `agent_replies_require_authentication` | `agentReplies.requireAuthentication` | `ESCALATED_AGENT_EMAIL_REPLIES_REQUIRE_AUTH` | `true` |
-| `agent_replies_allowed_domains` | `agentReplies.allowedDomains` | | `[]` (any domain) |
-| `agent_replies_notify_on_rejection` | `agentReplies.notifyOnRejection` | | `true` |
-| `agent_replies_trusted_authserv_ids` | `agentReplies.trustedAuthservIds` | `ESCALATED_AGENT_EMAIL_REPLIES_TRUSTED_AUTHSERV_IDS` (comma-separated) | `[]` (no header trusted) |
-| `reopen_on_requester_reply` | `reopenOnReply.requester` | `ESCALATED_REOPEN_ON_REQUESTER_REPLY` | `never` |
-| `reopen_on_agent_reply` | `reopenOnReply.agent` | `ESCALATED_REOPEN_ON_AGENT_REPLY` | `never` |
-| `strip_quoted_requester_replies` | `stripQuotedRequesterReplies` | `ESCALATED_STRIP_QUOTED_REQUESTER_REPLIES` | `false` |
+| Setting key                            | Module option (`inbound.`)           | Env                                                                    | Default                  |
+| -------------------------------------- | ------------------------------------ | ---------------------------------------------------------------------- | ------------------------ |
+| `agent_replies_enabled`                | `agentReplies.enabled`               | `ESCALATED_AGENT_EMAIL_REPLIES`                                        | `false`                  |
+| `agent_replies_require_authentication` | `agentReplies.requireAuthentication` | `ESCALATED_AGENT_EMAIL_REPLIES_REQUIRE_AUTH`                           | `true`                   |
+| `agent_replies_allowed_domains`        | `agentReplies.allowedDomains`        |                                                                        | `[]` (any domain)        |
+| `agent_replies_notify_on_rejection`    | `agentReplies.notifyOnRejection`     |                                                                        | `true`                   |
+| `agent_replies_trusted_authserv_ids`   | `agentReplies.trustedAuthservIds`    | `ESCALATED_AGENT_EMAIL_REPLIES_TRUSTED_AUTHSERV_IDS` (comma-separated) | `[]` (no header trusted) |
+| `reopen_on_requester_reply`            | `reopenOnReply.requester`            | `ESCALATED_REOPEN_ON_REQUESTER_REPLY`                                  | `never`                  |
+| `reopen_on_agent_reply`                | `reopenOnReply.agent`                | `ESCALATED_REOPEN_ON_AGENT_REPLY`                                      | `never`                  |
+| `strip_quoted_requester_replies`       | `stripQuotedRequesterReplies`        | `ESCALATED_STRIP_QUOTED_REQUESTER_REPLIES`                             | `false`                  |
 
 `reopen_on_requester_reply` defaults to `never` here, where escalated-laravel
 defaults to `always`: an emailed requester reply has never reopened a ticket
@@ -94,16 +94,16 @@ out-of-office reply (`Auto-Submitted` other than `no`, `Precedence`
 bulk/junk/auto_reply, `X-Autoreply`, `X-Autorespond`) is ignored with no
 notice. Then, in order:
 
-| Check | Rejection reason | Notice |
-|---|---|---|
-| The address MAC verifies | `invalid_address` | no |
-| The user it names exists (`resolveUsers` returns an email for them) | `unknown_user` | no |
-| The ticket it names exists | `ticket_not_found` | yes |
-| `From` equals the user's stored email (case-insensitive) | `sender_mismatch` | yes |
-| `ticketAccess.resolveUser` says agent or admin, the user can see the ticket (department and account scoping), and with roles & permissions on their role grants `reply.create` | `no_access` | yes |
-| The `From` domain is in `allowed_domains`, when the list is set | `domain_not_allowed` | yes |
-| Sender authentication passes, when `require_authentication` is on | `not_authenticated`, or `authentication_not_configured` for header results with no trusted authserv-id set | yes |
-| Text is left after the quoted history is cut | `empty_body` | yes |
+| Check                                                                                                                                                                          | Rejection reason                                                                                           | Notice |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- | ------ |
+| The address MAC verifies                                                                                                                                                       | `invalid_address`                                                                                          | no     |
+| The user it names exists (`resolveUsers` returns an email for them)                                                                                                            | `unknown_user`                                                                                             | no     |
+| The ticket it names exists                                                                                                                                                     | `ticket_not_found`                                                                                         | yes    |
+| `From` equals the user's stored email (case-insensitive)                                                                                                                       | `sender_mismatch`                                                                                          | yes    |
+| `ticketAccess.resolveUser` says agent or admin, the user can see the ticket (department and account scoping), and with roles & permissions on their role grants `reply.create` | `no_access`                                                                                                | yes    |
+| The `From` domain is in `allowed_domains`, when the list is set                                                                                                                | `domain_not_allowed`                                                                                       | yes    |
+| Sender authentication passes, when `require_authentication` is on                                                                                                              | `not_authenticated`, or `authentication_not_configured` for header results with no trusted authserv-id set | yes    |
+| Text is left after the quoted history is cut                                                                                                                                   | `empty_body`                                                                                               | yes    |
 
 Identity comes from the signed address. `From` and sender authentication only
 confirm it.
@@ -152,7 +152,12 @@ of it.
 Which results count:
 
 - **SES receipt verdicts** always count. They come in the SNS notification,
-  which AWS signs.
+  which AWS signs: with `provider: 'ses'` the webhook checks every SNS
+  request's signature against the certificate at its `SigningCertURL` (https,
+  `sns.<region>.amazonaws.com` only, SignatureVersion 1 or 2) and refuses one
+  that fails with 403. `inbound.ses.verifySignature: false` turns the check
+  off for a host that cannot reach Amazon SNS; the verdicts are then only as
+  trustworthy as whatever sits in front of the webhook.
 - **An `Authentication-Results` header** (Postmark, Mailgun) counts only when
   its authserv-id, the name at the start of the header, is listed in
   `trusted_authserv_ids`. Only the first such header on the message is read.
@@ -163,11 +168,11 @@ This fails closed on purpose. A provider that does not add an
 `Authentication-Results` header of its own passes on the headers that came
 with the message, so the first one can be one the sender wrote.
 
-| Provider | Source |
-|---|---|
-| SES | The receipt verdicts (`receipt.spfVerdict`, `dkimVerdict`, `dmarcVerdict`). The SPF domain is the envelope sender (`mail.source`); a DKIM domain is known only when the message has exactly one `DKIM-Signature`, so in practice SES replies pass on DMARC. |
-| Postmark | The first `Authentication-Results` in the payload's `Headers`. |
-| Mailgun | The first `Authentication-Results` in `message-headers`. |
+| Provider | Source                                                                                                                                                                                                                                                      |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SES      | The receipt verdicts (`receipt.spfVerdict`, `dkimVerdict`, `dmarcVerdict`). The SPF domain is the envelope sender (`mail.source`); a DKIM domain is known only when the message has exactly one `DKIM-Signature`, so in practice SES replies pass on DMARC. |
+| Postmark | The first `Authentication-Results` in the payload's `Headers`.                                                                                                                                                                                              |
+| Mailgun  | The first `Authentication-Results` in `message-headers`.                                                                                                                                                                                                    |
 
 Postmark's documented inbound payload has no `Authentication-Results` header
 of its own, and Mailgun documents its checks only as `X-Mailgun-*` headers,
