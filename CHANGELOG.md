@@ -8,12 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Upgrading
+
 - AI assist adds the `AiAssist1793750400000` migration (two new tables, `escalated_ai_connections` and `escalated_ai_requests`, under the DataSource's `entityPrefix`). It changes no existing table. AI assist is off until an admin adds a connection and turns it on, so an upgraded install behaves as before.
 - Register the `McpServer1793836800000` migration (exported from the package) and run it before upgrading: the `ApiToken` and `Reply` entities read the two nullable columns it adds, `escalated_api_tokens.kind` and `escalated_replies.metadata`. It changes nothing else. The MCP server is off by default, so nothing else changes until an admin turns it on.
 - Ticket notification email needs no migration. Nothing new is sent until an admin turns on the new switches, or the host sets `notifications.agentsByEmail` / `notifications.requestersByEmail`. Mail to agents and to host-user requesters also needs `notifications.resolveUsers` (or the existing `ui.resolveUsers`) to return your users' email addresses.
 - Agent replies by email are off by default; with the defaults, outgoing mail and inbound routing are exactly as before. They need `inbound.replySecret`, `inbound.replyDomain` and `ticketAccess.resolveUser`; see docs/agent-email-replies.md.
 
 ### Added
+
 - **AI assist** (docs/ai-assist.md): Suggest reply, Summarize and Rewrite on the agent ticket page through a provider connection an admin adds under Admin > Settings > AI assist (`openai_compatible` for OpenAI, OpenRouter, Gemini, Mistral, Groq, DeepSeek, xAI, Azure OpenAI, Ollama or LM Studio; `anthropic` for Anthropic). The same settings keys, routes, payloads and `ai` prop as escalated-laravel. API keys are encrypted with `ai.secret` (or `ESCALATED_AI_SECRET`, then the two-factor and guest secrets) and never sent back to the browser. Off by default: while off the AI routes answer 404 and nothing is sent anywhere. New `ai` module options are the fallback for each admin setting.
 - **MCP server** (docs/mcp.md). Agents connect their own AI assistant to `POST /escalated/api/v1/mcp` with a token they make on the new "AI assistants" page (`/escalated/agent/ai-assistants`). Seven tools (`list_tickets`, `get_ticket`, `search_knowledge_base`, `list_canned_responses`, `add_internal_note`, `reply_to_customer`, `update_ticket`) run as the agent, with the agent's ticket visibility and permissions, through the same services as the screens. Admin > Settings > MCP server (`mcp_enabled`, `mcp_allow_customer_replies`, `mcp_allow_ticket_updates`) with the new `mcp` module options as the fallback. The tokens (kind `mcp`) work only on that endpoint. `ReplyService.create()` takes an optional fourth argument, `{ metadata }`; replies and notes written through MCP carry `{ source: 'mcp' }`.
 - **Ticket notification email**, as escalated-laravel sends it. With `notify_agents_by_email` on: a new ticket's assignee, the assignee and followers of a public reply, a newly assigned agent, and followers when the status changes. With `notify_requesters_by_email` on: the requester when the status changes (resolved included), and a requester who is a host user about their new ticket and agents' replies. Each recipient gets their own message with the ticket's threading headers and signed Reply-To; nobody is mailed about their own action; internal notes are never emailed to anyone, as in escalated-laravel. Both switches are admin settings on the Email settings page (props `notifyAgentsByEmail`, `notifyRequestersByEmail`), with the module options and `ESCALATED_NOTIFY_AGENTS_BY_EMAIL` / `ESCALATED_NOTIFY_REQUESTERS_BY_EMAIL` as fallbacks, and default to off. See "Ticket notification email" in docs/getting-started.md.
@@ -23,35 +25,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `notifications.resolveUsers` and `notifications.ticketUrl` hooks, `EmailService.sendTicketNotification()`, and the exported `TicketMailRecipients` and `ticketMailSwitches()`.
 
 ### Unchanged
+
 - The confirmation and agent-reply emails a ticket's contact already received are sent exactly as before and are not behind the switches.
+
+### Security
+
+- With `inbound.provider: 'ses'`, the inbound webhook now verifies the Amazon SNS signature of every request (SignatureVersion 1 and 2, certificate fetched only over https from `sns.<region>.amazonaws.com`, no redirects, 10 second timeout) and refuses one that fails with 403. The SES receipt verdicts that agent replies by email trust are only as good as this check. Genuine SNS deliveries pass unchanged; the host needs outbound https to Amazon SNS. `inbound.ses.verifySignature: false` turns the check off. An SNS envelope the host's body parser leaves as JSON text (SNS posts it as text/plain) is now read too.
+- An @mention notifies only agents who can see the ticket. With department or account visibility on, a mentioned agent outside it no longer gets a `mention` notification naming the ticket.
+- The per-agent AI assist rate limit now blocks for the rest of the minute once exceeded, so it also holds with throttler storages that do not enforce a zero block duration.
 
 ## [1.2.16] - 2026-11-25
 
 ### Upgrading
+
 - No migrations and no breaking changes. Every new option is additive and defaults to the current behaviour. The scheduler heartbeat is stored in the existing `escalated_settings` table.
 - A host whose process does not stay up (serverless, or a separate worker) should call the recurring jobs from its own scheduler; see "Required: schedule the recurring jobs" in docs/getting-started.md.
 
 ### Added
+
 - **`widget.enabled` and `guest.routesEnabled`** (env `ESCALATED_WIDGET_ENABLED`, `ESCALATED_GUEST_ROUTES`; both default true). When false, the widget routes (`/escalated/widget/*`, widget chat, `embed.js`) or the guest portal routes (`/escalated/guest/*`, JSON and screens) are not registered, and the screens' `guest_tickets_enabled` is false while the guest routes are off.
 - **`customerRouteGuards`** (default `[]`): extra guards run after `customerGuard` on the customer ticket routes, customer attachment downloads and the customer knowledge base. Set it, with the two switches above, to make the portal staff-only. While it is empty the knowledge base stays public as before.
 - **Scheduler heartbeat.** `checkSlaBreaches()` records when it last ran. When that is missing or older than 15 minutes, the admin Settings, Reports and Reports dashboard screens get `scheduler: { healthy: false, last_run_at, message, commands }`, and a warning is logged. `EscalatedSchedulerService` is now exported for hosts that must call the jobs from their own scheduler (see "Required: schedule the recurring jobs" in docs/getting-started.md).
 - **`GET /escalated/admin/status`** (admin, `settings.view`): the scheduler status and the setup check. The setup check also logs, at startup, each route group guard that is missing or is not a `CanActivate`.
 
 ### Fixed
+
 - **Reopening a ticket clears `resolvedAt` and `closedAt`**, as escalated-laravel's markReopened does. Any move from a solved status to an open one (the agent API, the screen status action, the customer's reopen action, bulk actions, macros, workflows) now nulls both, so SLA and the agent pages treat the ticket as running again, and resolving it again stamps fresh times. Before, the old stamps stayed and a reopened ticket's resolution SLA showed as finished. The macro `set_status` action (the older name of `status`) now goes through the same status path.
 
 ### Changed
+
 - A staff request admitted by a host guard that set no `req.user.id` still answers 401 (403 on the ticket access and two-factor checks), now with a message naming the contract (`req.user = { id }`) and the keys `req.user` had, logged once.
 
 ### Tests
+
 - The agent and admin ticket screens send `ticket.subjects` exactly as the agent JSON API does (already the case; now covered).
 
 ## [1.2.15] - 2026-11-07
 
 ### Upgrading
+
 - No code changes. The runtime dependency floors move up within their majors (below); `npm install` picks them up. The `@nestjs/*` peer ranges are unchanged.
 
 ### Changed
+
 - **Dependencies:** @nestjs/platform-socket.io and @nestjs/websockets ^11.2.8, @nestjs/throttler ^6.7.1, nodemailer ^10.3.1, markdown-it ^15.0.3 and otpauth ^9.6.0 (#225, #231, #237).
 - **Dev dependencies:** the Nest 11.2.8 packages, typeorm 1.1.2, mysql2 3.24.6, pg 8.23.1, jest 30.5.2, ts-jest 29.4.15, eslint 10.14.0, typescript-eslint 8.72.1, prettier 3.9.10, socket.io-client 4.8.4 and the @types packages (#225, #231, #237).
 - **Held majors** (Dependabot ignores them; reasons in docs/dependency-audit.md): the Nest 12 family (including @nestjs/event-emitter and @nestjs/schedule), @nestjs-modules/mailer 4, TypeScript 7, uuid 13+ and better-sqlite3 13 (#218, #231, #237). Dependabot no longer runs for the demo host app, which it cannot resolve outside the Docker image (#224).
@@ -59,6 +75,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.2.14] - 2026-11-05
 
 ### Upgrading
+
 - **Optional: embed the admin in your own admin panel (off by default; no change
   unless configured).** With no `ui.embed` configuration (and `ESCALATED_EMBED`
   unset) every route is unchanged; a test compares the default route table with
@@ -77,6 +94,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `isAvailable` (`true` only for `online`), which chat routing reads.
 
 ### Added
+
 - **@mention notifications**, as escalated-laravel: an agent mentioned in an
   agent's reply or internal note (`@{Full Name}` or `@name`, matched to active
   agent profiles by name or email) gets a `mention` notification in the feed.
@@ -85,7 +103,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   admin routes, `ticket.view`). See docs/agent-panel.md.
 - **Agent panel data** (ADR 2026-11-05-agent-panel-data, see docs/agent-panel.md):
   - agents set their own Online / Away / Offline status with `PUT`/`POST
-    /escalated/agent/status` (`escalated.agent.status`); agents share
+/escalated/agent/status` (`escalated.agent.status`); agents share
     `escalated.agent_status` and `escalated.agent_statuses`;
   - knowledge-base search for agents, `GET /escalated/agent/kb/search?q=`
     (`escalated.agent.kb.search`, `kb.view`), published articles, title
@@ -120,12 +138,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `EscalatedAdminNavigation` / `adminNavigation()` return the same menu for
   server-rendered layouts. `rootView` renders embedded pages in your own
   template; iframe mode sends `Content-Security-Policy: frame-ancestors 'self'
-  <origins>` and drops `X-Frame-Options` on embedded responses only. The agent
+<origins>` and drops `X-Frame-Options` on embedded responses only. The agent
   panel, customer, guest, widget, API, SSO, two-factor and newsletter routes
   do not move. A test compares the default route table with a snapshot taken
   before the change. See docs/embedding-admin.md.
 
 ### Fixed
+
 - **Knowledge-base searches take `%` and `_` literally and ignore case on
   PostgreSQL.** The widget article search and the knowledge-base screens
   passed them to `LIKE`, so a search for `%` matched every article.
@@ -133,6 +152,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.2.13] - 2026-11-04
 
 ### Upgrading
+
 - **The agent ticket screens send the agent panel's optional `inbox` and
   `queue` props** (shared frontend `docs/agent-panel.md`). Each screen visit
   runs a few extra count queries (3 counts, 5 built-in views, 4 stats and one
@@ -150,6 +170,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now a 422 instead of a no-op.
 
 ### Added
+
 - **`agents` on `Escalated/Agent/TicketShow`:** `[{ id, name }]`, the active
   agents the ticket can be assigned to, less anyone the ticket access scope
   (department visibility, account scoping) keeps from seeing it, so the agent
@@ -166,7 +187,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and permissions are on, as the admin routes do.
 - **`inbox` on `Escalated/Agent/TicketIndex` and `Escalated/Agent/TicketShow`:**
   `{ counts: { mine, unassigned, all }, views: [{ id, name, count, filters }],
-  stats: { open, urgent, sla_at_risk, resolved_today } }`. Every number is a
+stats: { open, urgent, sla_at_risk, resolved_today } }`. Every number is a
   count through the ticket list's own filters inside the request's ticket
   access scope (department visibility, account scoping), so it is what the
   agent sees by opening that list.
@@ -198,16 +219,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which the Inertia client shows as an error modal.
 
 ### Not sent
+
 - `is_unread` and `requester_online`: Escalated tracks no per-agent read state
   or customer presence, so the list rows carry neither. List rows'
   `latest_reply` already was the latest public reply, never an internal note.
 
 ### Changed
+
 - The bundled widget is now `@escalated-dev/escalated` 0.12.8. The widget's source did not change in 0.12.8; the bundle is rebuilt with Vue 3.5.44, so it behaves as before.
 
 ## [1.2.12] - 2026-10-30
 
 ### Added
+
 - **SSO works without host hooks on a NestJS + TypeORM host.** With
   `access.sso` on and no `sso.findUserByEmail`, users are found in the
   module's `userEntity` (class or table name) by `sso.userEmailColumn`
@@ -226,6 +250,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [docs/access-control.md](docs/access-control.md).
 
 ### Upgrading
+
 - Hosts that had two-factor or SSO on without a session middleware, with
   `express-session` installed and a two-factor key set, used to get a 403
   ("needs a session"); they now get Escalated's session. Set `session: false`
@@ -236,6 +261,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.2.11] - 2026-10-30
 
 ### Added
+
 - **`debug` module option** (default `false`). While it is on, an Inertia
   visit to an Escalated screen that fails with a 500 is no longer answered with
   the generic `Escalated/Error` page: the exception goes on to the app's global
@@ -247,6 +273,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.2.10] - 2026-10-30
 
 ### Upgrading
+
 - **An Inertia visit to an Escalated screen that ends in 403, 404, 419, 429,
   500 or 503 now gets the shared `Escalated/Error` page** (props `status` and
   `message`, as escalated-rails and escalated-laravel send them) instead of
@@ -263,6 +290,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.2.9] - 2026-10-30
 
 ### Upgrading
+
 - **Single sign-on is a new install-level switch, off by default** (`access.sso`,
   env `ESCALATED_SSO`; ADR 2026-10-29-configurable-access-features). While it
   is off every `/escalated/sso/*` route and Admin > Settings > SSO answer 404,
@@ -287,13 +315,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `verifyAndConsume`, `useRecoveryCode`, `disable`, `reset`).
   - `otplib` and `qrcode` are no longer dependencies. TOTP now uses `otpauth`,
     which also loads on Node 20 (otplib 13's ESM-only dependency did not).
-  To turn it on: run the new `TwoFactor1793491200000` migration, make sure the
-  host gives requests a session (`req.session`, e.g. express-session) that is
-  regenerated on login, set a stable `twoFactor.secret` /
-  `ESCALATED_TWO_FACTOR_SECRET`, then set `ESCALATED_TWO_FACTOR=true`. Users
-  who enrolled on their agent profile are challenged from their next visit.
-  Set `ESCALATED_TWO_FACTOR_REQUIRED=true` (or the setting) only after telling
-  staff. See `docs/access-control.md`.
+    To turn it on: run the new `TwoFactor1793491200000` migration, make sure the
+    host gives requests a session (`req.session`, e.g. express-session) that is
+    regenerated on login, set a stable `twoFactor.secret` /
+    `ESCALATED_TWO_FACTOR_SECRET`, then set `ESCALATED_TWO_FACTOR=true`. Users
+    who enrolled on their agent profile are challenged from their next visit.
+    Set `ESCALATED_TWO_FACTOR_REQUIRED=true` (or the setting) only after telling
+    staff. See `docs/access-control.md`.
 - **Roles & permissions is now an install-level switch, off by default**
   (`access.rolesPermissions` in `EscalatedModule.forRoot()`, env
   `ESCALATED_ROLES_PERMISSIONS`; ADR 2026-10-29-configurable-access-features).
@@ -310,13 +338,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     roles to restrict admins must turn the switch on.
   - The role named `admin` no longer passes every check by its slug: a role
     grants exactly the permissions it holds.
-  To enforce roles: run the new `RolesAndPermissions1793404800000` migration
-  (it seeds escalated-laravel's permission slugs and the `admin`, `agent` and
-  `light_agent` roles), give every staff user a role
-  (`RoleService.assignRole(userId, 'admin')` for yourself first), then set
-  `access: { rolesPermissions: true }` or `ESCALATED_ROLES_PERMISSIONS=true`.
-  An admin without a role is refused everywhere but their own two-factor
-  routes. See `docs/access-control.md`.
+    To enforce roles: run the new `RolesAndPermissions1793404800000` migration
+    (it seeds escalated-laravel's permission slugs and the `admin`, `agent` and
+    `light_agent` roles), give every staff user a role
+    (`RoleService.assignRole(userId, 'admin')` for yourself first), then set
+    `access: { rolesPermissions: true }` or `ESCALATED_ROLES_PERMISSIONS=true`.
+    An admin without a role is refused everywhere but their own two-factor
+    routes. See `docs/access-control.md`.
 - The shared `escalated.permissions` prop is `['*']` for staff while the
   switch is off (it was always `[]`), and `escalated.features` carries
   `roles_permissions`, `two_factor` and `sso`.
@@ -329,6 +357,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Admin > Plugins list.
 
 ### Added
+
 - **Admin > Users roles picker.** While roles & permissions is on, the users
   screen sends `roles` (`{id, name, slug}`, by name) and each user's role slugs,
   and `PUT /escalated/admin/users/:user/roles` (`escalated.admin.users.roles`,
@@ -409,6 +438,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.2.8] - 2026-10-28
 
 ### Upgrading
+
 - A client that read the numeric `session_id` or `ticketId` from
   `POST widget/chat/start` should use `id` (the chat token) for the widget chat
   routes and `ticket_reference` to name the ticket. Agent chat routes still
@@ -427,6 +457,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   starts a new chat. Raise `guestAccess.ttlMinutes` if chats run longer.
 
 ### Added
+
 - **Mobile guest API** at `/escalated/api/v1/mobile/guest`: `POST verification`,
   `POST lookup`, `POST tickets`, `GET tickets/:token` and
   `POST tickets/:token/replies`, per the shared
@@ -438,11 +469,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   See `docs/guest-access.md`.
 
 ### Changed
+
 - `POST widget/chat/start` also returns `expires_at`, when the chat token stops
   working. Only the token's SHA-256 is stored, as before. An ended chat stays
   readable (`GET .../messages` with `ended: true`) and rateable until then.
 - `POST widget/chat/start` now answers exactly as escalated-laravel: `201
-  { id, session_id, expires_at, ticket_reference, status, agent_name }`, where
+{ id, session_id, expires_at, ticket_reference, status, agent_name }`, where
   `id` and `session_id` are both the chat token, plus the widget's `messages`
   and `agent`. The numeric `session_id` and `ticketId`, and `visitorName` and
   `createdAt`, are no longer returned: the token replaced them.
@@ -450,6 +482,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.2.7] - 2026-10-22
 
 ### Upgrading
+
 - Tokens are checked against their abilities now. As in Laravel, `admin` does
   not imply `agent`: a token that must reach both admin and agent routes
   needs `["agent", "admin"]` or `["*"]`. Tokens created without abilities
@@ -458,6 +491,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and agent routes. Review existing tokens' abilities before upgrading.
 
 ### Security
+
 - **`ApiTokenGuard` enforces token abilities**, as escalated-laravel's
   `AuthenticateApiToken` does. It checked only that a token existed and had
   not expired, so a token issued with just the `agent` ability (or none)
@@ -473,14 +507,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   routes that name none are unchanged.
 
 ### Fixed
+
 - The shared UI's route table now names `escalated.admin.chat.transfer`
   (escalated-laravel's name), pointing at `POST
-  /escalated/agent/chat/{session}/transfer`. `Agent/TicketShow` in
+/escalated/agent/chat/{session}/transfer`. `Agent/TicketShow` in
   `@escalated-dev/escalated` posts the live chat Transfer menu there with
   `{"department_id"}` or `{"agent_id"}`, which this endpoint already accepts.
 - The shared UI's route table now names `escalated.admin.chat.end`
   (escalated-laravel's name), pointing at `POST
-  /escalated/agent/chat/{session}/end`. `Agent/TicketShow` in
+/escalated/agent/chat/{session}/end`. `Agent/TicketShow` in
   `@escalated-dev/escalated` posts End Chat there with `{}`; before, the name
   did not resolve and the button never reached the server. The endpoint is
   unchanged: ending an already-ended session still returns 400 (Laravel
@@ -489,12 +524,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.2.6] - 2026-10-22
 
 ### Added
+
 - With `ui.enabled`, `Admin/Users/Index` at `/escalated/admin/users`, with
   escalated-laravel's props (`users` paginated 20 a page, `filters.search`,
   `currentUserId`) and its toggles at `PATCH /escalated/admin/users/:user/role`
   (`escalated.admin.users.index` / `escalated.admin.users.role`). Escalated
   owns no users, so two new optional host hooks back it: `ui.listUsers({
-  search, page, perPage })` returns `{ data, total }`, and
+search, page, perPage })` returns `{ data, total }`, and
   `ui.updateUserRoles(userId, { isAdmin?, isAgent? })` applies a change
   (Laravel's rules applied first: granting admin grants agent, revoking agent
   revokes admin, and an admin cannot drop their own admin access). Without
@@ -521,6 +557,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not read by the component. Rendered pages: 82 of 91.
 
 ### Changed
+
 - `GET /escalated/admin/automations` and `/escalated/admin/skills` and their
   writes answer browser and Inertia requests with the screens when
   `ui.enabled`; API clients get the same JSON as before. New
@@ -531,6 +568,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.2.5] - 2026-10-22
 
 ### Upgrading
+
 - **Run the exported `HashApiTokens1793145600000` migration when deploying.**
   API tokens are now stored as the SHA-256 digest of the token, and
   `ApiTokenGuard` and `ApiTokenService.validate()` look them up by digest. The
@@ -542,7 +580,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (seeders, fixtures) must store `hashApiToken(plainToken)` (now exported) in
   `token`.
 - Saving a webhook with the secret left blank (screen or `PUT
-  /escalated/admin/webhooks/:id`) now keeps the stored secret, because pages
+/escalated/admin/webhooks/:id`) now keeps the stored secret, because pages
   and the JSON API no longer receive it; the JSON API used to store the blank
   value. Send `clear_secret: true` to remove it. Webhook JSON and page objects
   carry `has_secret` instead of `secret`; `POST /escalated/admin/webhooks`
@@ -637,6 +675,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   end. Days saved with `enabled: false` stay closed.
 
 ### Added
+
 - The admin Settings sub-pages, with escalated-laravel's routes, props,
   validation and flash messages (`ui.enabled`, admins only):
   `Escalated/Admin/Settings/CsatSettings` (`escalated/admin/settings/csat`),
@@ -809,7 +848,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The guest policy helpers move to `services/guest-policy.ts`, shared with
   the widget.
 - `Admin/Workflows/Logs` (with `ui.enabled`) on `GET
-  /escalated/admin/workflows/logs`, with the workflows to filter by; the JSON
+/escalated/admin/workflows/logs`, with the workflows to filter by; the JSON
   route also takes the screen's `?workflow=` filter.
 - `WebhookService.retryDelivery(id)` sends one stored delivery again now.
 - Macros run escalated-laravel's action names (`status` by slug, `priority`,
@@ -818,9 +857,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `add_reply`, `add_note`.
 
 ### Changed
+
 - The bundled widget is now `@escalated-dev/escalated` 0.12.4. The widget's source did not change in 0.12.4; the bundle is rebuilt with the frontend's newer build tools, so it behaves as before.
 
 ### Security
+
 - **API tokens are no longer stored in plain text.** `escalated_api_tokens.token`
   held each token itself, so anyone who could read the table (a backup, a
   replica, a SQL injection elsewhere in the host) could call the API as that
@@ -843,12 +884,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the new secret and recovery codes once.
 
 ### Fixed
+
 - `SlaService.addBusinessMinutes` looped forever on a schedule with no
   enabled day; such a schedule now counts calendar time.
 
 ## [1.2.4] - 2026-10-21
 
 ### Upgrading
+
 - **Breaking for guests (verified guest access):** a widget ticket with an
   `email` and a widget chat now need the emailed code. Deploy a widget with the
   code step first, run the exported `VerifiedGuestAccess1792627200000`
@@ -866,6 +909,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with a null assignee; update host listeners that relied on the old shape.
 
 ### Added
+
 - **The shared screens (Inertia UI), behind `ui.enabled`** (default `false`,
   so API-only hosts are unchanged; escalated-laravel defaults to `true`, and
   this default will flip in a future minor). A full Inertia protocol layer:
@@ -883,7 +927,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Customer screens: `Escalated/Customer/Index` (`GET /escalated` and the
   customer ticket list), `Customer/Create` (`GET /escalated/create`, posting
   to `POST /escalated`), `Customer/Show` (`GET
-  /escalated/customer/tickets/:ticket`, the allow-listed requester payload
+/escalated/customer/tickets/:ticket`, the allow-listed requester payload
   without internal notes), and `reply`, `close`, `reopen` and `rate` under
   `/escalated/customer/tickets/:ticket/`.
   Admin screens: `Escalated/Admin/Settings` (with `supported_settings`, the
@@ -957,6 +1001,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`guestRateLimit.chatsPerMinute`, default 5).
 
 ### Changed
+
 - `GET /escalated/agent/tickets/:id` and `POST .../:id/actions/:action` also
   accept a ticket reference. A value that is neither an id nor a reference now
   answers `404` instead of `400`.
@@ -972,7 +1017,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and a widget chat need the emailed code (`verification_id`,
   `verification_code`); deploy a widget with the code step first. Widget
   ticket creation answers `{ message, reference, ticket_reference,
-  guest_access_token, expires_at }`, where the token is an expiring grant. The
+guest_access_token, expires_at }`, where the token is an expiring grant. The
   `ticket` object and `guestAccessToken` are gone. `GET` and `POST replies` on
   `/escalated/widget/tickets/:reference` take the grant
   (`Authorization: Bearer`) and answer the status shape the widget reads.
@@ -998,6 +1043,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A workflow `change_status` to the status the ticket already has is a no-op.
 
 ### Fixed
+
 - Workflow conditions on `status` (the status slug), `assigned_to`, `tags`
   (tag names), `hours_since_created` and `hours_since_updated` are evaluated;
   they never matched before. Conditions read the ticket as stored, after the
@@ -1010,6 +1056,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.2.3] - 2026-10-20
 
 ### Security
+
 - WebSocket gateway (`enableWebsockets: true`): every connection must now
   identify a host user (new `websocketAuth` option, else `userResolver` on the
   handshake request, else a handshake `user`) or present a guest token
@@ -1030,6 +1077,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   agent can no longer bypass department visibility by naming another agent.
 
 ### Changed
+
 - The bundled widget is now `@escalated-dev/escalated` 0.12.3. It keeps its script settings when `embed.js` is placed in the page `<head>`, and Enter no longer picks a stale mention suggestion.
 - **Behaviour change for misconfigured hosts:** agent and admin routes that
   act as a user (ticket replies, notes, assignment, side conversations,
@@ -1038,6 +1086,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `req.apiUserId`). They previously acted as user id `1`.
 
 ### Fixed
+
 - `sla.breached` fires once per missed deadline instead of every scheduler
   tick. Tickets get `slaFirstResponseBreached` and `slaResolutionBreached`
   flags (as in Laravel); existing installations run the exported
@@ -1053,6 +1102,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.2.1] - 2026-10-19
 
 ### Changed
+
 - The bundled widget is now `@escalated-dev/escalated` 0.12.2. It hides its Check Status tab when `/config` returns `status_lookup_enabled: false`.
 
 ### Added
@@ -1093,7 +1143,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Widget chat routes no longer accept the sequential session id. `POST
-  /chat/start` returns a random token as `id` (the numeric id moves to
+/chat/start` returns a random token as `id` (the numeric id moves to
   `session_id`), only its SHA-256 is stored, and `/chat/:id/*` answers 404 for
   anything else. Before, anyone could post into or end another visitor's chat
   by guessing its number. Existing installations run the exported
@@ -1104,7 +1154,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Automation scans no longer query a nonexistent deletedAt column.
 - Chat routing stores the selected department on the underlying ticket.
-
 
 ## [1.2.0] - 2026-10-08
 
@@ -1198,6 +1247,7 @@ Zendesk-style public ticketing: non-authenticated users can submit tickets via f
   4. Otherwise: resolve/create Contact, create new ticket
 
   Every webhook call writes an `InboundEmail` audit row with parsed summary + outcome.
+
 - **Conditional `MailerModule` registration** — only registered when `options.mail` is present. Modules boot without mail configured; `EmailService` no-ops silently.
 - **New config options** on `EscalatedModuleOptions`: `mail` (SMTP or named-service transport), `inbound` (replyDomain, replySecret, webhookSecret, provider), `guestPolicy`.
 - **Event additions**: `escalated.signup.invite` event + `TicketSignupInviteEvent` class.
