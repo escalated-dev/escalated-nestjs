@@ -167,3 +167,80 @@ describe('API token abilities', () => {
     expect((await get(AGENT_ROUTE, 'nope')).status).toBe(401);
   });
 });
+
+/*
+ * With `ticketAccess.resolveUser` configured, a token's owner must still be
+ * staff: someone deactivated (or no longer an agent) cannot keep using a token
+ * made earlier on agent or admin routes, as escalated-laravel re-checks the
+ * agent gate on every token use.
+ */
+describe('API tokens of users who lost staff access', () => {
+  const STAFF = 1;
+  const DEACTIVATED = 2;
+  const UNKNOWN = 3;
+  let app: INestApplication;
+  let base: string;
+  let tokens: ApiTokenService;
+  let source: DataSource;
+
+  beforeAll(async () => {
+    const moduleRef = await bootEscalatedModule({
+      host: { controllers: [HostApi] },
+      escalated: {
+        adminGuard: ApiTokenGuard,
+        agentGuard: ApiTokenGuard,
+        customerGuard: ApiTokenGuard,
+        ticketAccess: {
+          resolveUser: async (id: number) =>
+            Number(id) === UNKNOWN
+              ? null
+              : { id, isAgent: Number(id) === STAFF, isAdmin: Number(id) === STAFF },
+        },
+      } as any,
+    });
+    source = moduleRef.get(DataSource);
+    await source.initialize();
+    await source.synchronize();
+    app = moduleRef.createNestApplication({ logger: false });
+    await app.listen(0, '127.0.0.1');
+    base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
+    tokens = app.get(ApiTokenService);
+  });
+
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  const tokenFor = async (userId: number) =>
+    (await tokens.create({ name: `owner-${userId}`, userId, abilities: ['*'] })).plainTextToken;
+
+  const get = async (path: string, token: string) =>
+    fetch(`${base}${path}`, {
+      headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+    });
+
+  it('still lets staff use their token', async () => {
+    const token = await tokenFor(STAFF);
+    expect((await get('/escalated/agent/tickets', token)).status).toBe(200);
+    expect((await get('/escalated/admin/skills', token)).status).toBe(200);
+  });
+
+  it('refuses the token of a user who is no longer staff on agent and admin routes', async () => {
+    for (const userId of [DEACTIVATED, UNKNOWN]) {
+      const token = await tokenFor(userId);
+      for (const path of [
+        '/escalated/agent/tickets',
+        '/escalated/admin/skills',
+        '/host-api/reports',
+      ]) {
+        const res = await get(path, token);
+        expect(res.status).toBe(403);
+        expect((await res.json()).message).toBe('User no longer has agent access.');
+      }
+    }
+  });
+
+  it('leaves host routes that need no ability alone', async () => {
+    expect((await get('/host-api/open', await tokenFor(DEACTIVATED))).status).toBe(200);
+  });
+});

@@ -11,6 +11,7 @@ import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { Reflector } from '@nestjs/core';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { TicketAccess } from '../config/ticket-access';
 import { ApiToken } from '../entities/api-token.entity';
 import { hashApiToken, MCP_TOKEN_KIND, tokenHasAbility } from '../services/api-token.service';
 import {
@@ -53,6 +54,7 @@ export class ApiTokenGuard implements CanActivate {
     @InjectRepository(ApiToken)
     private readonly apiTokenRepo: Repository<ApiToken>,
     @Optional() private readonly reflector: Reflector = new Reflector(),
+    @Optional() private readonly ticketAccess?: TicketAccess,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -93,6 +95,14 @@ export class ApiTokenGuard implements CanActivate {
       throw new ForbiddenException('Insufficient permissions.');
     }
 
+    // A token's abilities say what it may be used for; its owner must still be
+    // staff to use it on agent and admin routes, so a deactivated agent's token
+    // stops working. Escalated owns no users: this is checked when the host
+    // says who is staff (`ticketAccess.resolveUser`).
+    if ((ability === 'agent' || ability === 'admin') && !(await this.ownerIsStaff(apiToken))) {
+      throw new ForbiddenException('User no longer has agent access.');
+    }
+
     // Update last used timestamp
     await this.apiTokenRepo.update(apiToken.id, { lastUsedAt: new Date() });
 
@@ -101,6 +111,12 @@ export class ApiTokenGuard implements CanActivate {
     request.apiUserId = apiToken.userId;
 
     return true;
+  }
+
+  private async ownerIsStaff(apiToken: ApiToken): Promise<boolean> {
+    if (!this.ticketAccess?.options?.ticketAccess?.resolveUser) return true;
+    const actor = await this.ticketAccess.resolveUser(apiToken.userId).catch(() => null);
+    return Boolean(actor?.isAgent || actor?.isAdmin);
   }
 
   private requiredAbility(context: ExecutionContext, request: any): string | null {

@@ -9,16 +9,24 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { InboundRouterService } from '../services/email/inbound-router.service';
 import { PostmarkInboundParser } from '../services/email/postmark-parser.service';
 import { MailgunInboundParser } from '../services/email/mailgun-parser.service';
 import { SESInboundParser } from '../services/email/ses-parser.service';
 import { SnsSignatureVerifier } from '../services/email/sns-signature';
 import type { InboundEmailParser } from '../services/email/inbound-parser.interface';
-import { InboundEmail } from '../entities/inbound-email.entity';
+import { InboundEmail, type InboundEmailOutcome } from '../entities/inbound-email.entity';
 import { InboundWebhookSignatureGuard } from '../guards/inbound-webhook-signature.guard';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
+
+/** Outcomes after which a redelivery of the same Message-ID is not routed again. */
+const HANDLED_OUTCOMES: InboundEmailOutcome[] = [
+  'reply_added',
+  'ticket_created',
+  'ignored',
+  'rejected',
+];
 
 @Controller('escalated/webhook/email')
 @UseGuards(InboundWebhookSignatureGuard)
@@ -46,6 +54,20 @@ export class InboundEmailController {
     if (provider === 'ses') body = await this.verifiedSnsEnvelope(body);
     const parser = this.pickParser(provider);
     const parsed = parser.parse(body);
+
+    // Providers retry a delivery they think failed. A Message-ID already
+    // handled (a reply, a ticket, or on purpose ignored or rejected) is
+    // answered as before and not routed again, so a retry cannot post a second
+    // reply, open a second ticket or send a second rejection notice. Only
+    // attempts that ended in an error are tried again.
+    const earlier = await this.earlierDelivery(parsed.messageId);
+    if (earlier) {
+      this.logger.log(
+        `Skipped a redelivered inbound email: inbound #${earlier.id} already handled it (${earlier.outcome}).`,
+      );
+      return { ok: true, outcome: earlier.outcome };
+    }
+
     const result = await this.router.route(parsed);
 
     await this.inboundRepo.save({
@@ -64,6 +86,16 @@ export class InboundEmailController {
 
     const ok = result.outcome !== 'error';
     return { ok, outcome: result.outcome };
+  }
+
+  private async earlierDelivery(
+    messageId: string | null | undefined,
+  ): Promise<InboundEmail | null> {
+    if (typeof messageId !== 'string' || messageId.trim() === '') return null;
+    return this.inboundRepo.findOne({
+      where: { parsedMessageId: messageId, outcome: In(HANDLED_OUTCOMES) },
+      order: { id: 'DESC' },
+    });
   }
 
   /**

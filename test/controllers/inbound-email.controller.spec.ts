@@ -83,6 +83,50 @@ describe('InboundEmailController', () => {
     expect(response).toEqual({ ok: true, outcome: 'ticket_created' });
   });
 
+  describe('a redelivered message', () => {
+    const withMessageId = () =>
+      parser.parse.mockReturnValue({
+        from: 'alice@x.com',
+        fromName: 'Alice',
+        to: 'support@x.com',
+        subject: 'hi',
+        textBody: 'body',
+        htmlBody: null,
+        messageId: '<retry-1@mail.example>',
+        inReplyTo: null,
+        references: [],
+      });
+
+    it.each(['reply_added', 'ticket_created', 'ignored', 'rejected'] as const)(
+      'is answered 2xx without routing it again when the first copy was %s',
+      async (outcome) => {
+        withMessageId();
+        (inboundRepo as any).findOne = jest.fn(async () => ({ id: 7, outcome }));
+
+        const response = await controller.receive({});
+
+        expect((inboundRepo as any).findOne).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: expect.objectContaining({ parsedMessageId: '<retry-1@mail.example>' }),
+          }),
+        );
+        expect(router.route).not.toHaveBeenCalled();
+        expect(inboundRepo.save).not.toHaveBeenCalled();
+        expect(response).toEqual({ ok: true, outcome });
+      },
+    );
+
+    it('is routed again when only failed attempts are on record', async () => {
+      withMessageId();
+      (inboundRepo as any).findOne = jest.fn(async () => null);
+
+      const response = await controller.receive({});
+
+      expect(router.route).toHaveBeenCalledTimes(1);
+      expect(response).toEqual({ ok: true, outcome: 'ticket_created' });
+    });
+  });
+
   it('persists the error audit row when the router errors', async () => {
     router.route.mockResolvedValue({ outcome: 'error', error: 'boom' });
 
