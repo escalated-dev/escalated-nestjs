@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as crypto from 'crypto';
+import { AgentProfile } from '../entities/agent-profile.entity';
 import { ApiToken } from '../entities/api-token.entity';
 import { UserId } from '../config/user-id-column';
 
@@ -16,6 +17,21 @@ export function hashApiToken(plainTextToken: string): string {
 
 /** The kind of the tokens agents make for their AI assistants (docs/mcp.md). */
 export const MCP_TOKEN_KIND = 'mcp';
+
+/** The guard and the service both use the profile's current state on each token lookup. */
+export async function findActiveApiToken(
+  repo: Repository<ApiToken>,
+  plain: string,
+): Promise<ApiToken | null> {
+  const token = await repo.findOneBy({ token: hashApiToken(plain), isActive: true });
+  if (
+    !token ||
+    (await repo.manager.existsBy(AgentProfile, { userId: token.userId, isActive: false }))
+  ) {
+    return null;
+  }
+  return token;
+}
 
 @Injectable()
 export class ApiTokenService {
@@ -70,9 +86,7 @@ export class ApiTokenService {
   }
 
   async validate(tokenStr: string, requiredAbility?: string): Promise<ApiToken | null> {
-    const token = await this.tokenRepo.findOne({
-      where: { token: hashApiToken(tokenStr), isActive: true },
-    });
+    const token = await findActiveApiToken(this.tokenRepo, tokenStr);
 
     if (!token) return null;
     if (token.expiresAt && new Date(token.expiresAt) < new Date()) return null;

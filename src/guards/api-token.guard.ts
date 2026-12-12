@@ -13,7 +13,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { TicketAccess } from '../config/ticket-access';
 import { ApiToken } from '../entities/api-token.entity';
-import { hashApiToken, MCP_TOKEN_KIND, tokenHasAbility } from '../services/api-token.service';
+import { findActiveApiToken, MCP_TOKEN_KIND, tokenHasAbility } from '../services/api-token.service';
 import {
   ESCALATED_REQUESTED_GROUP,
   EscalatedAdminGuard,
@@ -66,9 +66,7 @@ export class ApiTokenGuard implements CanActivate {
     }
 
     const token = authHeader.substring(7);
-    const apiToken = await this.apiTokenRepo.findOne({
-      where: { token: hashApiToken(token), isActive: true },
-    });
+    const apiToken = await findActiveApiToken(this.apiTokenRepo, token);
 
     if (!apiToken) {
       throw new UnauthorizedException('Invalid API token');

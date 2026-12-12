@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import { DataSource, DataSourceOptions, Table } from 'typeorm';
 import * as entities from '../../src/entities';
-import { ApiToken } from '../../src/entities';
+import { AgentProfile, ApiToken } from '../../src/entities';
 import { HashApiTokens1793145600000 } from '../../src/migrations/1793145600000-HashApiTokens';
 import { ApiTokenService } from '../../src/services/api-token.service';
 
@@ -38,7 +38,10 @@ describe.each(databases)('hash API tokens migration on %s', (_name, options) => 
     const runner = source.createQueryRunner();
     const table = source.getMetadata(ApiToken).tablePath;
     const repo = source.getRepository(ApiToken);
+    const profileTable = Table.create(source.getMetadata(AgentProfile), source.driver);
+    const createProfiles = !(await runner.hasTable(profileTable));
     try {
+      if (createProfiles) await runner.createTable(profileTable);
       if (await runner.hasTable(table)) await runner.dropTable(table);
       await runner.createTable(Table.create(source.getMetadata(ApiToken), source.driver));
 
@@ -90,6 +93,8 @@ describe.each(databases)('hash API tokens migration on %s', (_name, options) => 
       expect(await byId(a.id)).toBe(sha256(plainA));
     } finally {
       if (await runner.hasTable(table)) await runner.dropTable(table);
+      if (createProfiles && (await runner.hasTable(profileTable)))
+        await runner.dropTable(profileTable);
       await runner.release();
       await source.destroy();
     }
