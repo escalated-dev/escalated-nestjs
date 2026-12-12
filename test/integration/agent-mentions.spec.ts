@@ -1,6 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { AgentNotification, AgentProfile, Ticket } from '../../src/entities';
+import { AgentNotification, AgentProfile, Department, Ticket } from '../../src/entities';
 import { ReplyService } from '../../src/services/reply.service';
 import { TicketService } from '../../src/services/ticket.service';
 import { AGENT, apiFetch, bootUi, CUSTOMER } from './ui-harness';
@@ -151,5 +151,62 @@ describe('agent @mentions', () => {
   it('keeps the mention picker to admins, as escalated-laravel', async () => {
     const res = await apiFetch(base, '/escalated/admin/agents/search?q=bob', { as: 'agent' });
     expect(res.status).toBe(403);
+  });
+});
+
+/** Only staff who can see the ticket are told they were mentioned on it. */
+describe('agent @mentions with department visibility', () => {
+  let app: INestApplication;
+  let source: DataSource;
+  let replies: ReplyService;
+
+  beforeAll(async () => {
+    ({ app, source } = await bootUi({
+      visibility: 'department',
+      ticketAccess: {
+        resolveUser: (id) => ({ id, isAgent: Number(id) !== CUSTOMER, isAdmin: false }),
+      },
+    }));
+    replies = app.get(ReplyService);
+  });
+
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  it('does not notify a mentioned agent who cannot see the ticket', async () => {
+    const departments = source.getRepository(Department);
+    const support = await departments.save({ name: 'Support', slug: 'support', isActive: true });
+    const billing = await departments.save({ name: 'Billing', slug: 'billing', isActive: true });
+    await source.getRepository(AgentProfile).save([
+      { userId: AGENT, displayName: 'Agent Smith', isActive: true, departments: [support] },
+      { userId: ALICE, displayName: 'alice', isActive: true, departments: [support] },
+      { userId: BOB, displayName: 'bob', isActive: true, departments: [billing] },
+    ] as any);
+    const ticket = await source.getRepository(Ticket).save({
+      referenceNumber: 'MEN-1',
+      subject: 'Support only',
+      description: 'x',
+      priority: 'low',
+      channel: 'web',
+      requesterId: CUSTOMER,
+      departmentId: support.id,
+    } as Partial<Ticket>);
+
+    await replies.create(
+      ticket.id,
+      { body: 'Ping @alice and @bob', isInternal: true, type: 'note' } as any,
+      AGENT,
+    );
+
+    const rows = await eventually(
+      () => source.getRepository(AgentNotification).find(),
+      (found) => found.length >= 1,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(
+      (await source.getRepository(AgentNotification).find()).map((row) => String(row.userId)),
+    ).toEqual([String(ALICE)]);
+    expect(rows[0].type).toBe('mention');
   });
 });
