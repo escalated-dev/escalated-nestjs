@@ -5,7 +5,7 @@ import { bootEscalatedModule } from './boot-escalated-module';
 import { apiFetch, guardFor, inertiaFetch } from './ui-harness';
 import { ApiTokenGuard } from '../../src/guards/api-token.guard';
 import { ApiTokenService } from '../../src/services/api-token.service';
-import { ApiToken } from '../../src/entities';
+import { AgentProfile, ApiToken } from '../../src/entities';
 
 jest.setTimeout(60000);
 
@@ -97,6 +97,20 @@ describe('API tokens are stored hashed', () => {
     expect((await service.validate(plain, 'agent'))?.id).toBe(created.token.id);
     expect(await service.validate(plain, 'admin')).toBeNull();
     expect(await service.validate(sha256(plain))).toBeNull();
+  });
+
+  it('stops accepting issued tokens when an agent profile becomes inactive', async () => {
+    const profiles = source.getRepository(AgentProfile);
+    const profile = await profiles.save({ userId: 918, isActive: true });
+    const service = app.get(ApiTokenService);
+    const { plainTextToken } = await service.create({
+      name: 'Profile state',
+      userId: profile.userId,
+    });
+    expect(await service.validate(plainTextToken)).toBeTruthy();
+
+    await profiles.update(profile.id, { isActive: false });
+    expect(Boolean(await service.validate(plainTextToken))).toBe(false);
   });
 
   it('never sends the digest or the plain token back after creation', async () => {
