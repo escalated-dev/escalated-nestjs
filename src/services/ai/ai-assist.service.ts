@@ -118,11 +118,15 @@ export class AiAssistService {
   async attempt(agentId: UserId): Promise<number | null> {
     const max = Math.max(1, await this.settings.get('ai_requests_per_minute'));
     const storage = this.options.ai?.storage ?? this.storage;
+    // Blocked for the rest of the window once over the limit. A block
+    // duration of 0 is not enforced by every ThrottlerStorage (the
+    // in-memory one before @nestjs/throttler 6.8, and stores written
+    // against it, reset the count instead), so the window is passed.
     const { isBlocked, timeToBlockExpire } = await storage.increment(
       `escalated-ai:${String(agentId)}`,
       WINDOW_MS,
       max,
-      0,
+      WINDOW_MS,
       'escalated-ai',
     );
     return isBlocked ? Math.max(1, timeToBlockExpire || 1) : null;
