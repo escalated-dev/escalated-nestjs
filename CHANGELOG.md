@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With `inbound.provider: 'ses'`, the inbound webhook now verifies the Amazon SNS signature of every request (SignatureVersion 1 and 2, certificate fetched only over https from `sns.<region>.amazonaws.com`, no redirects, 10 second timeout) and refuses one that fails with 403. The SES receipt verdicts that agent replies by email trust are only as good as this check. Genuine SNS deliveries pass unchanged; the host needs outbound https to Amazon SNS. `inbound.ses.verifySignature: false` turns the check off. An SNS envelope the host's body parser leaves as JSON text (SNS posts it as text/plain) is now read too.
 - An @mention notifies only agents who can see the ticket. With department or account visibility on, a mentioned agent outside it no longer gets a `mention` notification naming the ticket.
 - The per-agent AI assist rate limit now blocks for the rest of the minute once exceeded, so it also holds with throttler storages that do not enforce a zero block duration.
+- With `ticketAccess.resolveUser` configured, `ApiTokenGuard` refuses (403) an API token on agent and admin routes once its owner is no longer an agent or admin, so a deactivated agent's token stops working everywhere, not only on the MCP endpoint.
+- A redelivered inbound email (same Message-ID) that was already handled, including one ignored or rejected, is answered 2xx with its earlier outcome and not routed again: a provider retry no longer posts a second reply, opens a second ticket or sends a second rejection notice. Attempts that ended in an error are still routed again.
+- AI assist fences `<ticket>` / `<draft>` tags written with whitespace after the bracket or with the bracket or slash as an HTML entity, so ticket text cannot appear to close the block the prompt marks as data.
 
 ## [1.2.16] - 2026-11-25
 
