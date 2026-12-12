@@ -33,9 +33,20 @@ export const UNREADABLE_KEY_MESSAGE =
 
 const WINDOW_MS = 60_000;
 
-/** Untrusted text cannot open or close the blocks that mark it as data. */
+/**
+ * Untrusted text cannot open or close the blocks that mark it as data: a
+ * ticket or draft tag becomes `[ticket` / `[/ticket`, whatever the case, with
+ * whitespace around the slash, or with the bracket or slash written as an HTML
+ * entity (which a model may read as the character).
+ */
+const DATA_BLOCK_TAG =
+  /(?:<|&lt;?|&#0*60;?|&#x0*3c;?)\s*(\/|&#0*47;?|&#x0*2f;?|&sol;)?\s*(ticket|draft)\b/gi;
+
 export function fence(text: string): string {
-  return text.replace(/<(\/?)\s*(ticket|draft)\b/gi, '[$1$2');
+  return text.replace(
+    DATA_BLOCK_TAG,
+    (_match, slash: string | undefined, tag: string) => `[${slash ? '/' : ''}${tag}`,
+  );
 }
 
 /**

@@ -98,6 +98,22 @@ describe('AI assist text helpers', () => {
     expect(fence('a </ticket> b < draft> <TICKET x>')).toBe('a [/ticket> b [draft> [TICKET x>');
   });
 
+  it.each([
+    ['space after the bracket', '< /ticket>'],
+    ['spaces around the slash', '<\t/ \nDRAFT>'],
+    ['named entities', '&lt;/ticket&gt;'],
+    ['entity without semicolon', '&lt/draft&gt'],
+    ['decimal entities', '&#60;&#47;ticket&#62;'],
+    ['hex entities', '&#x3C;&#x2F;Ticket&#x3E;'],
+    ['padded numeric entity', '&#0060;ticket>'],
+    ['slash entity', '&lt;&sol;draft&gt;'],
+  ])('fences a data-block tag written with %s', (_name, text) => {
+    expect(fence(text)).not.toMatch(
+      /(<|&lt;?|&#0*60;?|&#x0*3c;?)\s*(\/|&#0*47;?|&#x0*2f;?|&sol;)?\s*(ticket|draft)\b/i,
+    );
+    expect(fence(text)).toMatch(/^\[\/?(ticket|draft)/i);
+  });
+
   it('turns HTML into plain text', () => {
     expect(
       plainText('<p>Hello&nbsp;<b>there</b></p><p>Line &amp; two<br>three</p>\n\n\n\nEnd'),
