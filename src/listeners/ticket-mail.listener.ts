@@ -3,6 +3,7 @@ import { OnEvent } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
+import { TicketAccess } from '../config/ticket-access';
 import type { UserId } from '../config/user-id-column';
 import { TicketStatus } from '../entities/ticket-status.entity';
 import {
@@ -63,6 +64,7 @@ export class TicketMailListener {
   constructor(
     private readonly email: EmailService,
     private readonly recipients: TicketMailRecipients,
+    private readonly access: TicketAccess,
     private readonly settings: SettingsService,
     @InjectRepository(TicketStatus) private readonly statuses: Repository<TicketStatus>,
     @Optional() @Inject(ESCALATED_OPTIONS) private readonly options: EscalatedModuleOptions = {},
@@ -205,8 +207,13 @@ export class TicketMailListener {
     for (const recipient of to) {
       const address = recipient.email.toLowerCase();
       if (seen.has(address)) continue;
-      seen.add(address);
       try {
+        if (
+          recipient.isAgent &&
+          (recipient.userId === null || !(await this.access.allowsAgent(recipient.userId, ticket)))
+        )
+          continue;
+        seen.add(address);
         await this.email.sendTicketNotification({
           kind,
           recipient,

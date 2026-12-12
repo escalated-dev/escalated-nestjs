@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Staff receive ticket email only while they can see the ticket under the configured department and account rules. This applies to new tickets, public replies, assignments and status changes.
+
 - With `inbound.provider: 'ses'`, the inbound webhook now verifies the Amazon SNS signature of every request (SignatureVersion 1 and 2, certificate fetched only over https from `sns.<region>.amazonaws.com`, no redirects, 10 second timeout) and refuses one that fails with 403. The SES receipt verdicts that agent replies by email trust are only as good as this check. Genuine SNS deliveries pass unchanged; the host needs outbound https to Amazon SNS. `inbound.ses.verifySignature: false` turns the check off. An SNS envelope the host's body parser leaves as JSON text (SNS posts it as text/plain) is now read too.
 - An @mention notifies only agents who can see the ticket. With department or account visibility on, a mentioned agent outside it no longer gets a `mention` notification naming the ticket.
 - The per-agent AI assist rate limit now blocks for the rest of the minute once exceeded, so it also holds with throttler storages that do not enforce a zero block duration.
@@ -1168,94 +1170,94 @@ This release changes how inbound email is matched to tickets and throttles the g
 - **With `inbound.replySecret` configured, only the signed Reply-To address identifies a ticket.** Header and `[TK-XXX]` subject matching are used only when no secret is set, so replies to mail sent before the secret was configured open new tickets.
 - **Guest widget endpoints are rate-limited per client IP** by default: `POST widget/tickets` at 5 a minute and `POST widget/tickets/:id/replies` at 10 a minute, answering 429 with `Retry-After`. Reply attempts with a wrong guest token count too. Configure with the new `guestRateLimit` option (`enabled`, `ticketsPerMinute`, `repliesPerMinute`, `storage`). The default store is in-memory per process; pass a shared `ThrottlerStorage` (for example Redis-backed) when running more than one instance. Behind a proxy, configure the HTTP adapter's `trust proxy`, or every guest shares the proxy's address.
 
-### Security — guest widget endpoints are rate-limited per IP
+### Security â€” guest widget endpoints are rate-limited per IP
 
 - `ThrottlerModule` was registered but no `ThrottlerGuard` was applied, so the documented global limit was never enforced, guest replies had no limit, and the per-email ticket limit could be bypassed by changing the email. A new `GuestThrottleGuard` counts per client IP with separate ticket and reply buckets; on ticket creation it runs before the existing per-email limit, and on replies it runs before the guest token check (#130).
 
-### Security — inbound email replies must come from the requester
+### Security â€” inbound email replies must come from the requester
 
 - An inbound email that matched a ticket by `In-Reply-To` / `References` or a `[TK-XXX]` subject reference was added as a reply whatever its sender. A matched email is now a reply only when `From` is the ticket's requester (the ticket's Contact, or a Contact linked to the requester user), and it is posted as that requester. Any other sender gets a new ticket of their own.
 - With `inbound.replySecret` configured, only the signed Reply-To address identifies a ticket; header and subject matching are used only when no secret is set.
 
 ## [1.1.1] - 2026-09-13
 
-### Fixed — the module could not boot
+### Fixed â€” the module could not boot
 
-- `EscalatedModule.forRoot()` failed at startup with "Nest can't resolve dependencies of the EscalatedSchedulerService … AutomationService". The scheduler injected `AutomationService`, but the module registered neither that service, nor the `Automation` entity, nor `AdminAutomationController`. All three are registered now, and a test boots the real module (#114).
+- `EscalatedModule.forRoot()` failed at startup with "Nest can't resolve dependencies of the EscalatedSchedulerService â€¦ AutomationService". The scheduler injected `AutomationService`, but the module registered neither that service, nor the `Automation` entity, nor `AdminAutomationController`. All three are registered now, and a test boots the real module (#114).
 
-### Security — admin, agent and customer routes enforce the configured guards
+### Security â€” admin, agent and customer routes enforce the configured guards
 
 - `adminGuard`, `agentGuard` and `customerGuard` were documented but never read, and no controller applied a guard, so every `/escalated/admin/*` and `/escalated/agent/*` route answered anonymous requests. They are now enforced on their route groups: `adminGuard` on `/escalated/admin/*`, `agentGuard` on `/escalated/agent/*`, `customerGuard` on `/escalated/customer/tickets/*`, and either `agentGuard` or `customerGuard` on `/escalated/attachments/*`.
 - **Fail closed.** A group whose guard is not configured refuses every request with 403 and logs a warning once. Hosts that relied on the routes being open must configure the guards.
 - A guard may be a `CanActivate` class or instance. A class the host registers as a provider is used as that instance; otherwise it is created with dependency injection.
 - Public surfaces keep their own auth model: widget and widget chat, the customer knowledge base, inbound email webhooks, `/escalated/api/v1/auth/*`, and newsletter tracking and ESP webhooks (#115).
 
-### Fixed — outbound webhooks were never delivered
+### Fixed â€” outbound webhooks were never delivered
 
 - `WebhookService` listens on `escalated.**`, but the event emitter was created without wildcards, so the listener never matched and no webhook ever received a delivery. Wildcards are on now. Every event name is dot-delimited and contains no `*`, so exact-name listeners still match only their own event. A host listener whose name contains `*` now acts as a pattern (#116).
 
-### Security — webhook URLs must resolve to public addresses
+### Security â€” webhook URLs must resolve to public addresses
 
 - Webhook URLs that are, or resolve to, loopback, private, link-local (including cloud metadata endpoints) or reserved addresses are refused when saved (400) and checked again before every delivery and retry. Redirects are not followed (#116).
 
-### Fixed — fresh installs on PostgreSQL and SQLite
+### Fixed â€” fresh installs on PostgreSQL and SQLite
 
 - Entities declared date columns as `datetime`, which PostgreSQL rejects, and as `timestamp`, which SQLite rejects, so schema synchronization failed on both; only MySQL worked. All 26 date columns now use `type: Date`, which TypeORM maps per database the same way it already maps the created/updated columns. A CI job synchronizes the schema against PostgreSQL. **Existing MySQL installs** will see 16 columns altered from `timestamp` to `datetime` on the next synchronize (#117).
 
-### Security — the widget no longer trusts a body-supplied `requesterId`
+### Security â€” the widget no longer trusts a body-supplied `requesterId`
 
 - `POST /escalated/widget/tickets` took `requesterId` from the unauthenticated request body when no email was given, so anyone could file a ticket into another user's account. Without an `email`, the requester is now the host-authenticated `req.user`; otherwise the request gets 400. A body `requesterId` is ignored. The shipped widget uses the email path and is unaffected (#118).
 
 ## [1.1.0] - 2026-09-11
 
-### Added — configurable database connection
+### Added â€” configurable database connection
 
 - `connection` on `EscalatedModule.forRoot()` names the TypeORM DataSource that Escalated's own tables live on. Unset means the default DataSource, which is the historical behaviour and leaves an unconfigured host unchanged.
 
-  Every service injects its repository with a plain `@InjectRepository(X)`, which binds the default DataSource's token at class-definition time — 164 of them, long before a runtime connection name is known. The entities are registered against the named DataSource and the default repository tokens are aliased onto it, so the package follows the host's choice without threading a name through every decorator.
+  Every service injects its repository with a plain `@InjectRepository(X)`, which binds the default DataSource's token at class-definition time â€” 164 of them, long before a runtime connection name is known. The entities are registered against the named DataSource and the default repository tokens are aliased onto it, so the package follows the host's choice without threading a name through every decorator.
 
   `NewsletterModule` became a dynamic module for the same reason: its entities are part of the same schema and must not be left behind on the default connection when the host has moved everything else.
 
-  Your user entity is deliberately not moved — it belongs to the host, and Escalated stores host user ids as plain unconstrained columns so the two can live on different connections.
+  Your user entity is deliberately not moved â€” it belongs to the host, and Escalated stores host user ids as plain unconstrained columns so the two can live on different connections.
 
-### Added — `add_follower` workflow action
+### Added â€” `add_follower` workflow action
 
-- New `add_follower` workflow action subscribes a host-app user as a **follower** of the matched ticket — a notification target alongside the assignee and requester. Combined with a condition (e.g. `departmentId equals 5`), admins can auto-add followers to tickets in a given department without writing host code (resolves the request in escalated-dev discussion #88). The action's `value` is a host user key, parsed the same way as `assign_agent` (trimmed, stored as-is) so it is safe for integer- and uuid/string-keyed hosts alike. Idempotent: a user can't double-follow (unique `(ticketId, userId)`).
-- New **`TicketFollower`** entity / `escalated_ticket_followers` table — minimal join row `(ticketId, userId, createdAt)`; host apps wanting richer follower semantics (notification prefs, unsubscribe) can extend it.
+- New `add_follower` workflow action subscribes a host-app user as a **follower** of the matched ticket â€” a notification target alongside the assignee and requester. Combined with a condition (e.g. `departmentId equals 5`), admins can auto-add followers to tickets in a given department without writing host code (resolves the request in escalated-dev discussion #88). The action's `value` is a host user key, parsed the same way as `assign_agent` (trimmed, stored as-is) so it is safe for integer- and uuid/string-keyed hosts alike. Idempotent: a user can't double-follow (unique `(ticketId, userId)`).
+- New **`TicketFollower`** entity / `escalated_ticket_followers` table â€” minimal join row `(ticketId, userId, createdAt)`; host apps wanting richer follower semantics (notification prefs, unsubscribe) can extend it.
 
-### Added — Centralized translations
+### Added â€” Centralized translations
 
-- Translations now consumed from the central `@escalated-dev/locale` npm package via `nestjs-i18n`. New `EscalatedI18nModule` configures a chained `ChainedI18nLoader` that merges, in order: central package → `src/i18n/overrides/` → optional host-app path (`EscalatedModuleOptions.i18nOverridesPath`). Later sources win key-by-key. New options: `fallbackLanguage` (default `'en'`), `i18nOverridesPath`.
+- Translations now consumed from the central `@escalated-dev/locale` npm package via `nestjs-i18n`. New `EscalatedI18nModule` configures a chained `ChainedI18nLoader` that merges, in order: central package â†’ `src/i18n/overrides/` â†’ optional host-app path (`EscalatedModuleOptions.i18nOverridesPath`). Later sources win key-by-key. New options: `fallbackLanguage` (default `'en'`), `i18nOverridesPath`.
 
-### Added — Public ticket system
+### Added â€” Public ticket system
 
 Zendesk-style public ticketing: non-authenticated users can submit tickets via form or inbound email, be routed automatically by admin-configured Workflows, and receive threaded outbound email.
 
-- **`Contact` entity** — first-class identity for guest requesters. Deduped by email (unique index, case-insensitive). Links to a host-app user via `userId` when the guest creates an account.
-- **`ContactService`** — `findOrCreateByEmail`, `linkToUser`, `promoteToUser` (back-stamps `requesterId` on all prior tickets when a guest accepts a signup invite).
-- **`Ticket.contactId` column** — nullable int; `requesterId` kept for host-app user references (backwards compat).
-- **Public widget submission** — `POST /escalated/widget/tickets` now accepts `{ email, name?, subject, description, priority? }`. Legacy `{ requesterId, ... }` path still works. Per-email rate limit (10 / hour) via `PublicSubmitThrottleGuard`.
-- **Configurable guest identity policy** — `EscalatedModuleOptions.guestPolicy`:
-  - `unassigned` → `ticket.requesterId = 0`
-  - `guest_user` → `ticket.requesterId = guestUserId` (configured shared user)
-  - `prompt_signup` → `requesterId = 0` + `escalated.signup.invite` event emitted
+- **`Contact` entity** â€” first-class identity for guest requesters. Deduped by email (unique index, case-insensitive). Links to a host-app user via `userId` when the guest creates an account.
+- **`ContactService`** â€” `findOrCreateByEmail`, `linkToUser`, `promoteToUser` (back-stamps `requesterId` on all prior tickets when a guest accepts a signup invite).
+- **`Ticket.contactId` column** â€” nullable int; `requesterId` kept for host-app user references (backwards compat).
+- **Public widget submission** â€” `POST /escalated/widget/tickets` now accepts `{ email, name?, subject, description, priority? }`. Legacy `{ requesterId, ... }` path still works. Per-email rate limit (10 / hour) via `PublicSubmitThrottleGuard`.
+- **Configurable guest identity policy** â€” `EscalatedModuleOptions.guestPolicy`:
+  - `unassigned` â†’ `ticket.requesterId = 0`
+  - `guest_user` â†’ `ticket.requesterId = guestUserId` (configured shared user)
+  - `prompt_signup` â†’ `requesterId = 0` + `escalated.signup.invite` event emitted
   - Runtime override via settings store (`PUT /escalated/admin/settings`, `{ key: 'guest_policy', type: 'json' }`).
-- **Workflow executor is live** — `WorkflowEngineService` is now wired to the event bus via new `WorkflowRunnerService` + `WorkflowListener`. Workflows with matching `triggerEvent` (`ticket.created`, `ticket.updated`, `ticket.assigned`, `ticket.status_changed`, `reply.created`) fire automatically. `stopOnMatch` honored. Executor errors caught per-workflow and stamped on the `WorkflowLog` row.
+- **Workflow executor is live** â€” `WorkflowEngineService` is now wired to the event bus via new `WorkflowRunnerService` + `WorkflowListener`. Workflows with matching `triggerEvent` (`ticket.created`, `ticket.updated`, `ticket.assigned`, `ticket.status_changed`, `reply.created`) fire automatically. `stopOnMatch` honored. Executor errors caught per-workflow and stamped on the `WorkflowLog` row.
 - **Workflow action catalog**: `change_priority`, `add_tag`, `remove_tag`, `change_status`, `set_department`, `assign_agent`, `add_note`, `insert_canned_reply` (`{{field}}` interpolation against the ticket).
-- **Outbound email** — `EmailService` with three transactional templates (`ticket_created`, `reply_posted`, `signup_invite`). Every outbound message sets `Message-ID: <ticket-{id}[-reply-{replyId}]@{replyDomain}>`, `X-Escalated-Ticket-Id`, and a signed `Reply-To: reply+{id}.{hmac8}@{replyDomain}` address. Reply emails also set `In-Reply-To` / `References` → ticket's initial Message-ID so MUAs thread correctly.
-- **Inbound email** — `POST /escalated/webhook/email/inbound` (guarded by `InboundWebhookSignatureGuard` — constant-time compare of `X-Escalated-Inbound-Secret` against `options.inbound.webhookSecret`). Postmark parser ships today. `InboundRouterService` resolves the target ticket by priority order:
-  1. `In-Reply-To` / `References` header → ticket id from our Message-ID
+- **Outbound email** â€” `EmailService` with three transactional templates (`ticket_created`, `reply_posted`, `signup_invite`). Every outbound message sets `Message-ID: <ticket-{id}[-reply-{replyId}]@{replyDomain}>`, `X-Escalated-Ticket-Id`, and a signed `Reply-To: reply+{id}.{hmac8}@{replyDomain}` address. Reply emails also set `In-Reply-To` / `References` â†’ ticket's initial Message-ID so MUAs thread correctly.
+- **Inbound email** â€” `POST /escalated/webhook/email/inbound` (guarded by `InboundWebhookSignatureGuard` â€” constant-time compare of `X-Escalated-Inbound-Secret` against `options.inbound.webhookSecret`). Postmark parser ships today. `InboundRouterService` resolves the target ticket by priority order:
+  1. `In-Reply-To` / `References` header â†’ ticket id from our Message-ID
   2. Envelope `To` matches signed Reply-To address
   3. Subject contains `[TK-XXX]` reference number
   4. Otherwise: resolve/create Contact, create new ticket
 
   Every webhook call writes an `InboundEmail` audit row with parsed summary + outcome.
 
-- **Conditional `MailerModule` registration** — only registered when `options.mail` is present. Modules boot without mail configured; `EmailService` no-ops silently.
+- **Conditional `MailerModule` registration** â€” only registered when `options.mail` is present. Modules boot without mail configured; `EmailService` no-ops silently.
 - **New config options** on `EscalatedModuleOptions`: `mail` (SMTP or named-service transport), `inbound` (replyDomain, replySecret, webhookSecret, provider), `guestPolicy`.
 - **Event additions**: `escalated.signup.invite` event + `TicketSignupInviteEvent` class.
 - **New entities registered**: `Contact`, `InboundEmail`, `Workflow`, `WorkflowLog` (latter two existed but were not previously registered with TypeORM).
-- **Test infrastructure**: `test/factories/` with `buildTicket`, `buildWorkflow`, `buildContact` — previously had no shared factories.
+- **Test infrastructure**: `test/factories/` with `buildTicket`, `buildWorkflow`, `buildContact` â€” previously had no shared factories.
 
 ### Migration notes
 
@@ -1263,7 +1265,7 @@ Zendesk-style public ticketing: non-authenticated users can submit tickets via f
 - **New column on `escalated_tickets`**: `contactId INT NULL`.
 - **Host-framework adapters** (Laravel, Rails, Django, etc.) that ship their own migrations need to add these tables and the nullable `contactId` column. For NestJS-only deployments using `synchronize: true`, TypeORM handles it automatically.
 - **Widget payload**: callers sending a POST without `email` AND without `requesterId` will receive 400. If you embedded the widget before this change, pass `email` (recommended) or a real host-app user id.
-- **Workflows now execute**: if you have inactive-but-present Workflow rows, double-check their `isActive` flag before deploying — previously the runner wasn't wired, so any stale rows set to `isActive = true` will start firing.
+- **Workflows now execute**: if you have inactive-but-present Workflow rows, double-check their `isActive` flag before deploying â€” previously the runner wasn't wired, so any stale rows set to `isActive = true` will start firing.
 
 ### Testing
 
@@ -1281,5 +1283,5 @@ Initial tagged release.
 
 ### Fixed
 
-- **Postgres compatibility for entity columns** ([#15](https://github.com/escalated-dev/escalated-nestjs/pull/15), fixes [#13](https://github.com/escalated-dev/escalated-nestjs/issues/13)) — 7 entities used `@Column({ type: 'datetime' })`, a MySQL-only TypeORM column type. On Postgres, `DataSource.initialize()` crashed with `DataTypeNotSupportedError: Data type "datetime" ... is not supported by "postgres"`. Switched to `type: 'timestamp'`, which TypeORM maps to `timestamp without time zone` on Postgres, `TIMESTAMP` on MySQL/MariaDB (no migration needed — same underlying type), and ISO8601 TEXT on SQLite.
-- **Test specs drifted from service signatures** ([#16](https://github.com/escalated-dev/escalated-nestjs/pull/16)) — `ticket.service.spec.ts` was missing the `TicketLinkRepository` provider that `TicketService`'s constructor added; `agent-ticket.controller.spec.ts` mocked an outdated `TicketService` interface. Added missing repo provider + mock methods, swapped `toEqual(mockTicket)` to `toMatchObject` so test passes despite the controller now enriching the ticket payload. CI on `main` was previously red since #12.
+- **Postgres compatibility for entity columns** ([#15](https://github.com/escalated-dev/escalated-nestjs/pull/15), fixes [#13](https://github.com/escalated-dev/escalated-nestjs/issues/13)) â€” 7 entities used `@Column({ type: 'datetime' })`, a MySQL-only TypeORM column type. On Postgres, `DataSource.initialize()` crashed with `DataTypeNotSupportedError: Data type "datetime" ... is not supported by "postgres"`. Switched to `type: 'timestamp'`, which TypeORM maps to `timestamp without time zone` on Postgres, `TIMESTAMP` on MySQL/MariaDB (no migration needed â€” same underlying type), and ISO8601 TEXT on SQLite.
+- **Test specs drifted from service signatures** ([#16](https://github.com/escalated-dev/escalated-nestjs/pull/16)) â€” `ticket.service.spec.ts` was missing the `TicketLinkRepository` provider that `TicketService`'s constructor added; `agent-ticket.controller.spec.ts` mocked an outdated `TicketService` interface. Added missing repo provider + mock methods, swapped `toEqual(mockTicket)` to `toMatchObject` so test passes despite the controller now enriching the ticket payload. CI on `main` was previously red since #12.

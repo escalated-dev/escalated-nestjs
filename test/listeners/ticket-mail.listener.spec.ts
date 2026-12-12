@@ -93,7 +93,10 @@ describe('TicketMailListener', () => {
         { provide: ESCALATED_OPTIONS, useValue: merged },
         {
           provide: TicketAccess,
-          useValue: { enabled: () => merged.visibility === 'department', allowsAgent },
+          useValue: {
+            allowsAgent: (id: UserId, ticket: { id: number }) =>
+              merged.visibility !== 'department' || allowsAgent(id, ticket),
+          },
         },
         {
           provide: MailerService,
