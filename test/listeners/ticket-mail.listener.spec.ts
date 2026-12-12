@@ -2,6 +2,7 @@ import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { MailerService } from '@nestjs-modules/mailer';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../../src/config/escalated.config';
+import { TicketAccess } from '../../src/config/ticket-access';
 import type { UserId } from '../../src/config/user-id-column';
 import { TicketStatus } from '../../src/entities/ticket-status.entity';
 import {
@@ -62,6 +63,7 @@ describe('TicketMailListener', () => {
   let listener: TicketMailListener;
   let sent: Sent[];
   let stored: Map<string, string>;
+  const allowsAgent = jest.fn(async (_id: UserId, _ticket: { id: number }) => true);
 
   async function build(
     options: EscalatedModuleOptions = {},
@@ -89,6 +91,10 @@ describe('TicketMailListener', () => {
         TicketMailRecipients,
         EmailService,
         { provide: ESCALATED_OPTIONS, useValue: merged },
+        {
+          provide: TicketAccess,
+          useValue: { enabled: () => merged.visibility === 'department', allowsAgent },
+        },
         {
           provide: MailerService,
           useValue: { sendMail: jest.fn(async (mail: Sent) => void sent.push(mail)) },
@@ -134,6 +140,32 @@ describe('TicketMailListener', () => {
     );
     expect(verifyReplyTo(mail.replyTo!, SECRET)).toEqual({ ok: true, ticketId });
   }
+
+  it('applies staff visibility to every ticket email and keeps requester mail', async () => {
+    await build({ visibility: 'department' });
+    allowsAgent.mockImplementation(async (id) => id === OTHER_AGENT);
+    const record = ticket();
+    await listener.onTicketCreated(new TicketCreatedEvent(record, REQUESTER));
+    await listener.onReplyCreated(
+      new TicketReplyCreatedEvent(
+        { id: 1, body: 'Update', type: 'reply', userId: REQUESTER },
+        record,
+        REQUESTER,
+        [FOLLOWER, OTHER_AGENT],
+      ),
+    );
+    await listener.onTicketAssigned(new TicketAssignedEvent(record, null, ASSIGNEE, REQUESTER));
+    await listener.onStatusChanged(
+      new TicketStatusChangedEvent(record, 1, 2, ASSIGNEE, [FOLLOWER]),
+    );
+    expect(recipients()).toEqual([
+      USERS[REQUESTER].email,
+      USERS[OTHER_AGENT].email,
+      USERS[REQUESTER].email,
+    ]);
+    expect(allowsAgent).toHaveBeenCalledWith(ASSIGNEE, record);
+    expect(allowsAgent).toHaveBeenCalledWith(FOLLOWER, record);
+  });
 
   describe('switched off (the default)', () => {
     beforeEach(() => build({}, { switches: { agents: false, requesters: false } }));
