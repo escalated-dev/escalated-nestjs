@@ -207,6 +207,14 @@ export interface EscalatedModuleOptions {
     webhookSecret: string;
     provider?: 'postmark' | 'mailgun' | 'ses' | 'sendgrid';
     /**
+     * SES through an SNS topic. Every SNS request's signature is checked
+     * against the certificate AWS publishes at its SigningCertURL (https,
+     * sns.<region>.amazonaws.com only); a request that fails is refused with
+     * 403. Set `verifySignature: false` only for a host that cannot reach
+     * Amazon SNS, and only behind something else that authenticates SNS.
+     */
+    ses?: { verifySignature?: boolean };
+    /**
      * Agent replies by email (docs/agent-email-replies.md): staff answer a
      * ticket notification from their own mailbox and the reply posts on the
      * ticket. Off by default. Each value can be changed on Admin > Settings;

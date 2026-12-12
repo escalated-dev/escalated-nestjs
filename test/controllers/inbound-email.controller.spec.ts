@@ -1,3 +1,4 @@
+import { ForbiddenException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { InboundEmailController } from '../../src/controllers/inbound-email.controller';
@@ -5,6 +6,7 @@ import { InboundRouterService } from '../../src/services/email/inbound-router.se
 import { PostmarkInboundParser } from '../../src/services/email/postmark-parser.service';
 import { MailgunInboundParser } from '../../src/services/email/mailgun-parser.service';
 import { SESInboundParser } from '../../src/services/email/ses-parser.service';
+import { SnsSignatureVerifier } from '../../src/services/email/sns-signature';
 import { InboundEmail } from '../../src/entities/inbound-email.entity';
 import { ESCALATED_OPTIONS } from '../../src/config/escalated.config';
 
@@ -144,5 +146,82 @@ describe('InboundEmailController', () => {
     expect(mailgunParser.parse).toHaveBeenCalled();
     expect(parser.parse).not.toHaveBeenCalled();
     expect(inboundRepo.save).toHaveBeenCalledWith(expect.objectContaining({ provider: 'mailgun' }));
+  });
+
+  describe('with provider ses', () => {
+    let sesParser: { parse: jest.Mock };
+    let verifier: { verify: jest.Mock };
+
+    const sesController = async (ses?: { verifySignature?: boolean }, withVerifier = true) => {
+      sesParser = { parse: jest.fn().mockReturnValue(parser.parse()) };
+      verifier = { verify: jest.fn().mockResolvedValue(false) };
+      const module: TestingModule = await Test.createTestingModule({
+        controllers: [InboundEmailController],
+        providers: [
+          { provide: InboundRouterService, useValue: router },
+          { provide: PostmarkInboundParser, useValue: parser },
+          { provide: MailgunInboundParser, useValue: { parse: jest.fn() } },
+          { provide: SESInboundParser, useValue: sesParser },
+          ...(withVerifier ? [{ provide: SnsSignatureVerifier, useValue: verifier }] : []),
+          { provide: getRepositoryToken(InboundEmail), useValue: inboundRepo },
+          {
+            provide: ESCALATED_OPTIONS,
+            useValue: {
+              inbound: {
+                provider: 'ses',
+                replyDomain: 'x',
+                replySecret: 'y',
+                webhookSecret: 'z',
+                ...(ses ? { ses } : {}),
+              },
+            },
+          },
+        ],
+      }).compile();
+      return module.get(InboundEmailController);
+    };
+
+    const envelope = {
+      Type: 'Notification',
+      Message: '{}',
+      Signature: 'forged',
+      SigningCertURL: 'https://sns.us-east-1.amazonaws.com/cert.pem',
+    };
+
+    it('refuses an SNS envelope whose signature does not verify, before parsing it', async () => {
+      const controller = await sesController();
+      await expect(controller.receive(envelope)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(verifier.verify).toHaveBeenCalledWith(envelope);
+      expect(sesParser.parse).not.toHaveBeenCalled();
+      expect(router.route).not.toHaveBeenCalled();
+      expect(inboundRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('routes an SNS envelope whose signature verifies', async () => {
+      const controller = await sesController();
+      verifier.verify.mockResolvedValue(true);
+      expect(await controller.receive(envelope)).toEqual({ ok: true, outcome: 'ticket_created' });
+      expect(sesParser.parse).toHaveBeenCalledWith(envelope);
+    });
+
+    it('reads the JSON text SNS posts as text/plain', async () => {
+      const controller = await sesController();
+      verifier.verify.mockResolvedValue(true);
+      await controller.receive(JSON.stringify(envelope));
+      expect(sesParser.parse).toHaveBeenCalledWith(envelope);
+    });
+
+    it('verifies with its own verifier when none is registered', async () => {
+      const controller = await sesController(undefined, false);
+      await expect(controller.receive(envelope)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(sesParser.parse).not.toHaveBeenCalled();
+    });
+
+    it('skips the check when inbound.ses.verifySignature is false', async () => {
+      const controller = await sesController({ verifySignature: false });
+      await controller.receive(envelope);
+      expect(verifier.verify).not.toHaveBeenCalled();
+      expect(sesParser.parse).toHaveBeenCalledWith(envelope);
+    });
   });
 });

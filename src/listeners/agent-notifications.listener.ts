@@ -1,6 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
+import { TicketAccess } from '../config/ticket-access';
 import type { UserId } from '../config/user-id-column';
+import type { Ticket } from '../entities/ticket.entity';
 import {
   ChatTransferredEvent,
   ESCALATED_EVENTS,
@@ -25,7 +27,23 @@ export class AgentNotificationsListener {
   constructor(
     private readonly feed: AgentNotificationsService,
     private readonly mentions: MentionService,
+    @Optional() private readonly access?: TicketAccess,
   ) {}
+
+  /**
+   * Whether this agent may see the ticket (department and account scoping).
+   * Always true while ticket access is unrestricted; false when it cannot be
+   * checked.
+   */
+  private async canSee(agent: UserId, ticket: { id: number } | undefined): Promise<boolean> {
+    if (!this.access?.enabled()) return true;
+    if (!ticket?.id) return false;
+    try {
+      return await this.access.allowsAgent(agent, ticket as Ticket);
+    } catch {
+      return false;
+    }
+  }
 
   @OnEvent(ESCALATED_EVENTS.TICKET_ASSIGNED)
   async assigned(event: TicketAssignedEvent): Promise<void> {
@@ -61,6 +79,8 @@ export class AgentNotificationsListener {
     await this.safely(async () => {
       const agents = await this.mentions.mentionedAgentIds(String(reply.body));
       for (const agent of agents) {
+        // Only staff who can see the ticket are told about it.
+        if (!(await this.canSee(agent, event.ticket))) continue;
         await this.feed.notify(
           agent,
           'mention',
