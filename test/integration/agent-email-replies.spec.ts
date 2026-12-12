@@ -311,6 +311,39 @@ describe('agent replies by email (booted module)', () => {
       expect(sent[0].text).toContain('The replacement ships Monday.');
     });
 
+    it('answers a redelivery of the same message without a second reply or email', async () => {
+      await turnOn();
+      const { ticket, contact } = await contactTicket();
+      const payload = {
+        To: agentAddress(ticket.id),
+        Headers: [TRUSTED_PASS, { Name: 'Message-ID', Value: '<redelivered-1@mail.example>' }],
+      };
+
+      const first = await receive(payload);
+      await settle(1);
+      const again = await receive(payload);
+      await settle(0);
+
+      expect(first.result).toEqual({ ok: true, outcome: 'reply_added' });
+      expect(again.result).toEqual({ ok: true, outcome: 'reply_added' });
+      expect(await repliesOn(ticket.id)).toHaveLength(1);
+      expect(sent.map((mail) => mail.to)).toEqual([contact.email]);
+    });
+
+    it('answers a redelivery of a rejected message without a second notice', async () => {
+      await turnOn();
+      const { ticket } = await contactTicket();
+      const payload = {
+        To: agentAddress(ticket.id),
+        From: 'x@evil.test',
+        Headers: [TRUSTED_PASS, { Name: 'Message-ID', Value: '<redelivered-2@mail.example>' }],
+      };
+
+      expect((await receive(payload)).result).toEqual({ ok: true, outcome: 'rejected' });
+      expect((await receive(payload)).result).toEqual({ ok: true, outcome: 'rejected' });
+      expect(sent.filter((mail) => mail.to === EMAILS[AGENT])).toHaveLength(1);
+    });
+
     it('takes the agent address from Delivered-To or X-Original-To too', async () => {
       await turnOn();
       const { ticket } = await contactTicket();
