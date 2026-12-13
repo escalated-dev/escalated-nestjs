@@ -196,6 +196,20 @@ export function fromSesReceipt(
   envelopeFrom: string | null | undefined,
   dkimSignatures: string[] = [],
 ): SenderAuthenticationResult | null {
+  const result = fromSesNotification(receipt, envelopeFrom, dkimSignatures);
+  return hasVerdicts(result) ? result : null;
+}
+
+function hasVerdicts(result: SenderAuthenticationResult): boolean {
+  return result.spf !== null || result.dkim !== null || result.dmarc !== null;
+}
+
+/** Keep the SES source on a notification even when its receipt has no verdicts. */
+export function fromSesNotification(
+  receipt: Record<string, unknown> | null | undefined,
+  envelopeFrom: string | null | undefined,
+  dkimSignatures: string[] = [],
+): SenderAuthenticationResult {
   const status = (key: string): string | null => {
     const verdict = receipt?.[key] as { status?: unknown } | undefined;
     return verdict && typeof verdict.status === 'string' ? verdict.status.toLowerCase() : null;
@@ -204,7 +218,6 @@ export function fromSesReceipt(
   const spf = status('spfVerdict');
   const dkim = status('dkimVerdict');
   const dmarc = status('dmarcVerdict');
-  if (spf === null && dkim === null && dmarc === null) return null;
 
   const dkimDomains: string[] = [];
   if (dkim === 'pass' && dkimSignatures.length === 1) {
@@ -256,7 +269,9 @@ export function evaluateSenderAuthentication(
   fromDomain: string,
   trustedAuthservIds: string[] = [],
 ): SenderAuthenticationVerdict {
-  if (authentication?.source !== SOURCE_SES) {
+  if (authentication?.source === SOURCE_SES) {
+    if (!hasVerdicts(authentication)) return RESULT_NOT_CONFIGURED;
+  } else {
     if (trustedAuthservIds.length === 0) return RESULT_NOT_CONFIGURED;
     if (
       !authentication ||
