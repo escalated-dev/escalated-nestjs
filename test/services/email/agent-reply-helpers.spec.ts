@@ -302,6 +302,16 @@ describe('sender authentication', () => {
     expect(evaluateSenderAuthentication(fail, 'example.com')).toBe(RESULT_FAIL);
   });
 
+  it('reports missing SES verdicts independently of the header trust list', () => {
+    const message = new SESInboundParser().parse({
+      Type: 'Notification',
+      Message: JSON.stringify({ mail: { source: 'dana@example.com' }, receipt: {} }),
+    });
+    expect(
+      evaluateSenderAuthentication(message.authentication, 'example.com', ['mx.example.com']),
+    ).toBe(RESULT_NOT_CONFIGURED);
+  });
+
   it('reads SES receipt verdicts', () => {
     const result = fromSesReceipt(
       {

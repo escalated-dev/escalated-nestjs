@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { InboundEmailParser, ParsedInboundEmail } from './inbound-parser.interface';
-import { fromSesReceipt } from './sender-authentication';
+import { fromSesNotification } from './sender-authentication';
 
 interface SNSEnvelope {
   Type?: string;
@@ -133,7 +133,7 @@ export class SESInboundParser implements InboundEmailParser {
       headers: orderedHeaders,
       // The receipt verdicts, which AWS signs with the SNS notification. An
       // Authentication-Results header inside the message is not read.
-      authentication: fromSesReceipt(
+      authentication: fromSesNotification(
         notification.receipt && typeof notification.receipt === 'object'
           ? notification.receipt
           : null,

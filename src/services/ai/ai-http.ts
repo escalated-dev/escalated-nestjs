@@ -35,6 +35,8 @@ export class AiHttpError extends Error {
  */
 @Injectable()
 export class AiHttpClient {
+  protected readonly maxResponseBytes: number = 8 * 1024 * 1024;
+
   async send(request: AiHttpRequest): Promise<AiHttpResponse> {
     let response: Response;
     try {
@@ -62,8 +64,9 @@ export class AiHttpClient {
     }
     let body = '';
     try {
-      body = await response.text();
+      body = await readProviderBody(response, this.maxResponseBytes);
     } catch (error) {
+      if (error instanceof AiHttpError) throw error;
       const name = (error as Error)?.name;
       throw new AiHttpError(
         name === 'TimeoutError' || name === 'AbortError' ? 'timed out' : 'the answer was cut off',
@@ -71,5 +74,27 @@ export class AiHttpClient {
       );
     }
     return { status: response.status, body };
+  }
+}
+
+async function readProviderBody(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return text + decoder.decode();
+      bytes += value.byteLength;
+      if (bytes > maxBytes) {
+        await reader.cancel();
+        throw new AiHttpError('The provider response exceeded the size limit.', false);
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
   }
 }

@@ -73,6 +73,15 @@ describe('AiHttpClient', () => {
     expect(seen.slice(before).map((request) => request.url)).toEqual(['/redirect']);
   });
 
+  it('declines a provider response above the byte limit', async () => {
+    class SmallResponseClient extends AiHttpClient {
+      protected readonly maxResponseBytes = 4;
+    }
+    await expect(
+      new SmallResponseClient().send({ method: 'GET', url: base, headers: {}, timeoutSeconds: 5 }),
+    ).rejects.toThrow('size limit');
+  });
+
   it('gives up after the timeout', async () => {
     await expect(
       new AiHttpClient().send({
