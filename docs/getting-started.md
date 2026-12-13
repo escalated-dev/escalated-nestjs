@@ -2,6 +2,7 @@
 
 ## Requirements
 
+- `@escalated-dev/escalated` 0.12.14 or later for the shared agent and admin pages
 - Node.js 22+ for the current dependency graph
 - NestJS 11
 - TypeORM 0.3.x (the published peer range)

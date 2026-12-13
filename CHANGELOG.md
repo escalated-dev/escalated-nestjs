@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.17] - 2026-12-12
+
+AI assist (`ai_enabled`), the MCP server (`mcp_enabled`) and agent replies by email (`agent_replies_enabled`) are off by default. Enable each separately in the admin settings.
+
+The shared agent and admin pages require `@escalated-dev/escalated` 0.12.14 or later. Register and run `AiAssist1793750400000` and `McpServer1793836800000` on the Escalated DataSource.
+
+SES signature verification needs outbound HTTPS to Amazon SNS. `inbound.ses.verifySignature: false` disables it. MCP tokens are confined to the MCP endpoint and cannot download attachments.
+
+The two ticket-mail switches below control staff and requester notifications. NestJS has no workflow `send_notification` action.
+
 ### Upgrading
 
 - AI assist adds the `AiAssist1793750400000` migration (two new tables, `escalated_ai_connections` and `escalated_ai_requests`, under the DataSource's `entityPrefix`). It changes no existing table. AI assist is off until an admin adds a connection and turns it on, so an upgraded install behaves as before.
