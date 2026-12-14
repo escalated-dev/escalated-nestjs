@@ -1,6 +1,7 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
 export type InboundEmailOutcome =
+  | 'processing'
   | 'reply_added'
   | 'ticket_created'
   | 'ignored'
@@ -34,6 +35,10 @@ export class InboundEmail {
 
   @Column({ length: 255, nullable: true, type: 'varchar' })
   parsedMessageId: string | null;
+
+  @Index({ unique: true })
+  @Column({ length: 64, nullable: true, type: 'varchar' })
+  deliveryKey: string | null;
 
   @Column({ length: 255, nullable: true, type: 'varchar' })
   parsedInReplyTo: string | null;

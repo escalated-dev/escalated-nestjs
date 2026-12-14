@@ -146,6 +146,14 @@ status, else `open`, as the customer's reopen action does.
 ## Receiving messages over IMAP
 
 Install the optional clients with `npm install imapflow@^2.12.4 postal-mime@^4.2.1`.
+Run the `InboundDeliveryKey1793923200000` migration before upgrading.
+Webhooks and IMAP reserve a unique hash of the sender and Message-ID before
+routing. A concurrent poll leaves the message unread. A failed attempt
+releases its key and a later delivery can reclaim a stale attempt after ten
+minutes. The built-in ticket and reply services commit the write and receipt
+together, before dispatching events. A worker that loses its claim rolls
+back the write.
+
 Set `inbound.imap` alongside the inbound reply settings on **one** scheduler
 worker. Other workers should omit this option. It defaults to off.
 

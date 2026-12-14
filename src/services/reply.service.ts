@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Reply } from '../entities/reply.entity';
+import { saveInboundWrite } from './email/inbound-write';
 import { Ticket } from '../entities/ticket.entity';
 import { TicketActivity } from '../entities/ticket-activity.entity';
 import { AgentProfile } from '../entities/agent-profile.entity';
@@ -75,7 +76,11 @@ export class ReplyService {
       metadata: options.metadata ?? null,
     });
 
-    const saved = await this.replyRepo.save(reply);
+    const saved = await saveInboundWrite(this.replyRepo, reply, (record) => ({
+      outcome: 'reply_added',
+      matchedTicketId: ticketId,
+      createdReplyId: record.id,
+    }));
 
     // A customer-side public reply or chat message is unread activity for
     // agents (ADR 2026-11-05-agent-panel-data); agents' own work is not.
