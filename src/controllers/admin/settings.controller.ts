@@ -100,6 +100,9 @@ export class AdminSettingsController {
       return inertia('Escalated/Admin/Settings', {
         settings,
         supported_settings: [...Object.keys(supported), ...replies.keys],
+        inbound_email_notice: this.options?.inbound
+          ? null
+          : 'Configure inbound email in the host application to receive ticket replies by email.',
         agent_replies_notice: replies.notice,
         departments: await this.ui!.departmentOptions(),
         update_url: routeUrl('escalated.admin.settings.update'),

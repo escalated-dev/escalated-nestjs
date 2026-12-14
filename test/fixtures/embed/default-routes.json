@@ -3331,6 +3331,30 @@
         "interceptors": []
       },
       {
+        "controller": "ExtensionConsentController",
+        "method": "GET",
+        "path": "/escalated/agent/browser-extensions",
+        "guards": [
+          "ConsentGuard",
+          "BrowserFormGuard"
+        ],
+        "interceptors": [
+          "InertiaInterceptor"
+        ]
+      },
+      {
+        "controller": "ExtensionConsentController",
+        "method": "DELETE",
+        "path": "/escalated/agent/browser-extensions/:id",
+        "guards": [
+          "ConsentGuard",
+          "BrowserFormGuard"
+        ],
+        "interceptors": [
+          "InertiaInterceptor"
+        ]
+      },
+      {
         "controller": "AgentMacroController",
         "method": "GET",
         "path": "/escalated/agent/canned-responses",
@@ -3410,6 +3434,42 @@
           "EscalatedAgentGuard"
         ],
         "interceptors": []
+      },
+      {
+        "controller": "ExtensionConsentController",
+        "method": "GET",
+        "path": "/escalated/agent/connect-extension",
+        "guards": [
+          "ConsentGuard",
+          "BrowserFormGuard"
+        ],
+        "interceptors": [
+          "InertiaInterceptor"
+        ]
+      },
+      {
+        "controller": "ExtensionConsentController",
+        "method": "POST",
+        "path": "/escalated/agent/connect-extension/approve",
+        "guards": [
+          "ConsentGuard",
+          "BrowserFormGuard"
+        ],
+        "interceptors": [
+          "InertiaInterceptor"
+        ]
+      },
+      {
+        "controller": "ExtensionConsentController",
+        "method": "POST",
+        "path": "/escalated/agent/connect-extension/deny",
+        "guards": [
+          "ConsentGuard",
+          "BrowserFormGuard"
+        ],
+        "interceptors": [
+          "InertiaInterceptor"
+        ]
       },
       {
         "controller": "AgentPanelController",
@@ -3977,6 +4037,13 @@
         "interceptors": []
       },
       {
+        "controller": "ExtensionApiController",
+        "method": "POST",
+        "path": "/escalated/api/v1/auth/exchange",
+        "guards": [],
+        "interceptors": []
+      },
+      {
         "controller": "ApiAuthController",
         "method": "POST",
         "path": "/escalated/api/v1/auth/login",
@@ -4019,6 +4086,13 @@
         "interceptors": []
       },
       {
+        "controller": "ExtensionApiController",
+        "method": "POST",
+        "path": "/escalated/api/v1/auth/revoke",
+        "guards": [],
+        "interceptors": []
+      },
+      {
         "controller": "ApiAuthController",
         "method": "POST",
         "path": "/escalated/api/v1/auth/validate",
@@ -4033,6 +4107,13 @@
           "McpEndpointGuard",
           "ApiTokenGuard"
         ],
+        "interceptors": []
+      },
+      {
+        "controller": "ExtensionApiController",
+        "method": "GET",
+        "path": "/escalated/api/v1/meta",
+        "guards": [],
         "interceptors": []
       },
       {
@@ -8597,6 +8678,13 @@
         "interceptors": []
       },
       {
+        "controller": "ExtensionApiController",
+        "method": "POST",
+        "path": "/escalated/api/v1/auth/exchange",
+        "guards": [],
+        "interceptors": []
+      },
+      {
         "controller": "ApiAuthController",
         "method": "POST",
         "path": "/escalated/api/v1/auth/login",
@@ -8639,6 +8727,13 @@
         "interceptors": []
       },
       {
+        "controller": "ExtensionApiController",
+        "method": "POST",
+        "path": "/escalated/api/v1/auth/revoke",
+        "guards": [],
+        "interceptors": []
+      },
+      {
         "controller": "ApiAuthController",
         "method": "POST",
         "path": "/escalated/api/v1/auth/validate",
@@ -8653,6 +8748,13 @@
           "McpEndpointGuard",
           "ApiTokenGuard"
         ],
+        "interceptors": []
+      },
+      {
+        "controller": "ExtensionApiController",
+        "method": "GET",
+        "path": "/escalated/api/v1/meta",
+        "guards": [],
         "interceptors": []
       },
       {

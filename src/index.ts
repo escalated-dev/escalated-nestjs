@@ -85,6 +85,7 @@ export { AgentPanelData1793664000000 } from './migrations/1793664000000-AgentPan
 export { AiAssist1793750400000 } from './migrations/1793750400000-AiAssist';
 export { McpServer1793836800000 } from './migrations/1793836800000-McpServer';
 export { InboundDeliveryKey1793923200000 } from './migrations/1793923200000-InboundDeliveryKey';
+export { ExtensionConsent1794009600000 } from './migrations/1794009600000-ExtensionConsent';
 export * from './access';
 export * from './events/event-names';
 

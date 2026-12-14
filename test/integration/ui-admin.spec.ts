@@ -74,6 +74,7 @@ describe('admin screens (ui.enabled)', () => {
       const result = await page(base, '/escalated/admin/settings', asAdmin);
       expect(result.component).toBe('Escalated/Admin/Settings');
       expectManifestProps(result);
+      expect(result.props.inbound_email_notice).toMatch(/inbound email/);
       expect(result.props.supported_settings.sort()).toEqual(
         [
           'show_powered_by',

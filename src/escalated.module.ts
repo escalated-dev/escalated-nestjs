@@ -61,6 +61,7 @@ import {
   Role,
   Permission,
   ApiToken,
+  ExtensionCode,
   Webhook,
   WebhookDelivery,
   AuditLog,
@@ -158,6 +159,10 @@ import {
 import { TicketActionRegistry } from './services/ticket-action-registry.service';
 import { InboundEmailController } from './controllers/inbound-email.controller';
 import { ApiAuthController } from './controllers/api/auth.controller';
+import {
+  ExtensionApiController,
+  ExtensionConsentController,
+} from './controllers/browser-extensions.controller';
 import { MobileGuestController } from './controllers/api/mobile-guest.controller';
 import { InboundWebhookSignatureGuard } from './guards/inbound-webhook-signature.guard';
 
@@ -321,6 +326,7 @@ const entities = [
   Role,
   Permission,
   ApiToken,
+  ExtensionCode,
   Webhook,
   WebhookDelivery,
   AuditLog,
@@ -472,6 +478,7 @@ const controllers = [
   AttachmentController,
   InboundEmailController,
   ApiAuthController,
+  ExtensionApiController,
   MobileGuestController,
   PluginHttpController,
 ];
@@ -558,6 +565,7 @@ export class EscalatedModule implements NestModule {
     // The shared screens' own routes (headless when off, the default).
     if (uiEnabled(mergedOptions)) {
       conditionalControllers.push(
+        ExtensionConsentController,
         AgentUiController,
         CustomerUiController,
         AdminUiController,

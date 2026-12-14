@@ -17,7 +17,7 @@ const INSTRUCTIONS =
 
 let packageVersion: string | undefined;
 
-function version(): string {
+export function version(): string {
   if (packageVersion === undefined) {
     try {
       const pkg = JSON.parse(readFileSync(join(__dirname, '..', '..', 'package.json'), 'utf8'));
