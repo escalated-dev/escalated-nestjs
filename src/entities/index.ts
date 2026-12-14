@@ -25,6 +25,7 @@ export { SideConversationReply } from './side-conversation-reply.entity';
 export { Role } from './role.entity';
 export { Permission } from './permission.entity';
 export { ApiToken } from './api-token.entity';
+export { ExtensionCode } from './extension-code.entity';
 export { Webhook } from './webhook.entity';
 export { WebhookDelivery } from './webhook-delivery.entity';
 export { AuditLog } from './audit-log.entity';

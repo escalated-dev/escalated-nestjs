@@ -323,6 +323,7 @@ export class AdminUiController {
       users,
       filters: { search: term },
       currentUserId: req.user?.id ?? null,
+      roleToggles: this.data.canUpdateUserRoles(),
       notice,
       roles: rolesOn ? await this.data.roleOptions() : null,
     });

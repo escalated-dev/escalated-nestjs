@@ -160,6 +160,8 @@ export function serializeApiToken(token: ApiToken, directory: UserDirectory) {
   return {
     id: token.id,
     name: token.name,
+    kind: token.kind,
+    extension_id: token.extensionId,
     user_id: token.userId,
     user_name: user?.name ?? `User #${token.userId}`,
     user_email: user?.email ?? null,

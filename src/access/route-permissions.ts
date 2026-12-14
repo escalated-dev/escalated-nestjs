@@ -69,6 +69,10 @@ export const ROUTE_PERMISSIONS: readonly PermissionEntry[] = [
   ['POST', `${G}/notifications/**`, []],
   // The agent's own MCP tokens (docs/mcp.md); each tool checks its permission.
   ['*', `${G}/ai-assistants`, []],
+  ['*', `${G}/connect-extension`, []],
+  ['*', `${G}/connect-extension/**`, []],
+  ['*', `${G}/browser-extensions`, []],
+  ['*', `${G}/browser-extensions/**`, []],
   ['*', `${G}/ai-assistants/**`, []],
 
   // ---- Tickets (admin and agent panels) ----------------------------------

@@ -44,6 +44,9 @@ export class ApiToken {
   @Column({ type: 'varchar', length: 32, nullable: true })
   kind: string | null;
 
+  @Column({ type: 'varchar', length: 32, nullable: true })
+  extensionId: string | null;
+
   @CreateDateColumn()
   createdAt: Date;
 

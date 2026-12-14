@@ -96,6 +96,7 @@ describe('admin users screen (ui.enabled)', () => {
       const result = await page(base, '/escalated/admin/users', asAdmin);
       expect(result.component).toBe('Escalated/Admin/Users/Index');
       expectManifestProps(result);
+      expect(result.props.roleToggles).toBe(true);
       expect(result.props.filters).toEqual({ search: '' });
       expect(result.props.currentUserId).toBe(ADMIN);
       expect(result.props.notice).toBeNull();
@@ -197,6 +198,7 @@ describe('admin users screen (ui.enabled)', () => {
       const result = await page(base, '/escalated/admin/users?search=ada', asAdmin);
       expect(result.component).toBe('Escalated/Admin/Users/Index');
       expectManifestProps(result);
+      expect(result.props.roleToggles).toBe(false);
       expect(result.props.users).toMatchObject({ data: [], total: 0, current_page: 1, from: null });
       expect(result.props.filters).toEqual({ search: 'ada' });
       expect(result.props.currentUserId).toBe(ADMIN);
