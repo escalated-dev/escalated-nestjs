@@ -502,6 +502,29 @@ describe('MCP server', () => {
       expect(missing.content[0].text).toContain('No department named');
     });
 
+    it('keeps the opening message before the latest 100 replies', async () => {
+      const t = await ticket({ description: 'Original question' });
+      const rows = Array.from({ length: 101 }, (_, i) => ({
+        ticketId: t.id,
+        userId: AGENT,
+        body: `Reply ${i}`,
+        type: 'reply' as const,
+        isInternal: false,
+        createdAt: new Date(),
+      }));
+      await source.getRepository(Reply).insert(rows);
+
+      const { structuredContent: data } = await tool('get_ticket', {
+        reference: t.referenceNumber,
+      });
+      expect(data.messages[0].id).toBeNull();
+      expect(data.messages.map((m: { body: string }) => m.body)).toEqual([
+        'Original question',
+        ...rows.slice(1).map((r) => r.body),
+      ]);
+      expect(data.messages_omitted).toBe(1);
+    });
+
     it('reads a ticket with its conversation in order and internal notes marked', async () => {
       const t = await ticket({
         subject: 'Cannot log in',
