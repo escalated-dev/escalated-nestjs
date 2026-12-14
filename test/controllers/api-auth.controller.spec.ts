@@ -4,6 +4,7 @@ import {
   NotImplementedException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { StaffApiGuard } from '../../src/guards/staff-api.guard';
 import { ApiAuthController } from '../../src/controllers/api/auth.controller';
 import { ESCALATED_OPTIONS } from '../../src/config/escalated.config';
 
@@ -11,7 +12,10 @@ describe('ApiAuthController', () => {
   async function build(apiAuth: any): Promise<ApiAuthController> {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [ApiAuthController],
-      providers: [{ provide: ESCALATED_OPTIONS, useValue: { apiAuth } }],
+      providers: [
+        { provide: StaffApiGuard, useValue: { canActivate: jest.fn() } },
+        { provide: ESCALATED_OPTIONS, useValue: { apiAuth } },
+      ],
     }).compile();
     return module.get<ApiAuthController>(ApiAuthController);
   }

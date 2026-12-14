@@ -4037,6 +4037,15 @@
         "interceptors": []
       },
       {
+        "controller": "StaffApiController",
+        "method": "GET",
+        "path": "/escalated/api/v1/agents",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
         "controller": "ExtensionApiController",
         "method": "POST",
         "path": "/escalated/api/v1/auth/exchange",
@@ -4096,7 +4105,36 @@
         "controller": "ApiAuthController",
         "method": "POST",
         "path": "/escalated/api/v1/auth/validate",
-        "guards": [],
+        "guards": [
+          "ValidateTokenGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "GET",
+        "path": "/escalated/api/v1/canned-responses",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "GET",
+        "path": "/escalated/api/v1/departments",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "GET",
+        "path": "/escalated/api/v1/macros",
+        "guards": [
+          "StaffApiGuard"
+        ],
         "interceptors": []
       },
       {
@@ -4160,6 +4198,87 @@
         "path": "/escalated/api/v1/mobile/guest/verification",
         "guards": [
           "GuestThrottleGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "GET",
+        "path": "/escalated/api/v1/tickets",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "POST",
+        "path": "/escalated/api/v1/tickets",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "DELETE",
+        "path": "/escalated/api/v1/tickets/:ref",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "GET",
+        "path": "/escalated/api/v1/tickets/:ref",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "POST",
+        "path": "/escalated/api/v1/tickets/:ref/assign",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "POST",
+        "path": "/escalated/api/v1/tickets/:ref/macro",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "PATCH",
+        "path": "/escalated/api/v1/tickets/:ref/priority",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "POST",
+        "path": "/escalated/api/v1/tickets/:ref/reply",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "PATCH",
+        "path": "/escalated/api/v1/tickets/:ref/status",
+        "guards": [
+          "StaffApiGuard"
         ],
         "interceptors": []
       },
@@ -8678,6 +8797,15 @@
         "interceptors": []
       },
       {
+        "controller": "StaffApiController",
+        "method": "GET",
+        "path": "/escalated/api/v1/agents",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
         "controller": "ExtensionApiController",
         "method": "POST",
         "path": "/escalated/api/v1/auth/exchange",
@@ -8737,7 +8865,36 @@
         "controller": "ApiAuthController",
         "method": "POST",
         "path": "/escalated/api/v1/auth/validate",
-        "guards": [],
+        "guards": [
+          "ValidateTokenGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "GET",
+        "path": "/escalated/api/v1/canned-responses",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "GET",
+        "path": "/escalated/api/v1/departments",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "GET",
+        "path": "/escalated/api/v1/macros",
+        "guards": [
+          "StaffApiGuard"
+        ],
         "interceptors": []
       },
       {
@@ -8801,6 +8958,87 @@
         "path": "/escalated/api/v1/mobile/guest/verification",
         "guards": [
           "GuestThrottleGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "GET",
+        "path": "/escalated/api/v1/tickets",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "POST",
+        "path": "/escalated/api/v1/tickets",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "DELETE",
+        "path": "/escalated/api/v1/tickets/:ref",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "GET",
+        "path": "/escalated/api/v1/tickets/:ref",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "POST",
+        "path": "/escalated/api/v1/tickets/:ref/assign",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "POST",
+        "path": "/escalated/api/v1/tickets/:ref/macro",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "PATCH",
+        "path": "/escalated/api/v1/tickets/:ref/priority",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "POST",
+        "path": "/escalated/api/v1/tickets/:ref/reply",
+        "guards": [
+          "StaffApiGuard"
+        ],
+        "interceptors": []
+      },
+      {
+        "controller": "StaffApiController",
+        "method": "PATCH",
+        "path": "/escalated/api/v1/tickets/:ref/status",
+        "guards": [
+          "StaffApiGuard"
         ],
         "interceptors": []
       },

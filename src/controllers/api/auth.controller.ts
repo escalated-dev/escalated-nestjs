@@ -1,6 +1,9 @@
 import {
   BadRequestException,
   Body,
+  Req,
+  Res,
+  UseGuards,
   Controller,
   Get,
   Headers,
@@ -10,6 +13,9 @@ import {
   Post,
   UnauthorizedException,
 } from '@nestjs/common';
+import { ApiTokenAbility } from '../../guards/api-token.guard';
+import { ValidateTokenGuard } from '../../guards/staff-api.guard';
+import { tokenHasAbility } from '../../services/api-token.service';
 import { ESCALATED_OPTIONS, EscalatedModuleOptions } from '../../config/escalated.config';
 
 /**
@@ -68,7 +74,29 @@ export class ApiAuthController {
   }
 
   @Post('validate')
-  async validate(@Body('token') token?: string) {
+  @UseGuards(ValidateTokenGuard)
+  @ApiTokenAbility('agent')
+  async validate(
+    @Body('token') token?: string,
+    @Req() req?: any,
+    @Res({ passthrough: true }) res?: any,
+  ) {
+    if (req?.apiToken) {
+      const t = req.apiToken;
+      const actor = await this.options.ticketAccess?.resolveUser?.(t.userId);
+      const user = (await this.options.ui?.resolveUsers?.([t.userId]))?.find(
+        (u) => String(u.id) === String(t.userId),
+      );
+      res.status(200);
+      return {
+        user: { id: t.userId, name: user?.name || 'User #' + t.userId, email: user?.email ?? null },
+        abilities: t.abilities,
+        is_agent: true,
+        is_admin: !!actor?.isAdmin && tokenHasAbility(t, 'admin'),
+        token_name: t.name,
+        expires_at: t.expiresAt ?? null,
+      };
+    }
     if (!token) throw new BadRequestException('token is required');
     const cb = this.options.apiAuth?.validate;
     if (!cb) throw new NotImplementedException('Authentication is not configured');
