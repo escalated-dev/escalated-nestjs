@@ -143,7 +143,7 @@ export class TicketPresenter {
     const directory = await this.ui.directory(recent.map((reply) => reply.userId));
 
     const messages: McpMessage[] = [];
-    if (total <= MAX_MESSAGES && String(ticket.description ?? '').trim() !== '') {
+    if (String(ticket.description ?? '').trim() !== '') {
       messages.push({
         id: null,
         type: 'message',
