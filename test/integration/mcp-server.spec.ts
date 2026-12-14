@@ -812,6 +812,27 @@ describe('MCP server', () => {
       );
     });
 
+    it('checks staff action permissions and the current owner of an admin token', async () => {
+      const t = await ticket();
+      const bearer = await makeToken(AGENT, { kind: null, abilities: ['agent', 'admin'] });
+      const send = async (method: string, path: string, body?: object) =>
+        fetch(base + '/escalated/api/v1/tickets/' + t.referenceNumber + path, {
+          method,
+          headers: { authorization: 'Bearer ' + bearer, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+      options.access = {
+        staffPermissions: () => ['ticket.view', 'ticket.edit', 'reply.create', 'ticket.delete'],
+      };
+      expect((await send('GET', '')).status).toBe(200);
+      expect((await send('PATCH', '/status', { status: 'resolved' })).status).toBe(403);
+      expect((await send('POST', '/reply', { body: 'Note', is_internal_note: true })).status).toBe(
+        403,
+      );
+      expect((await send('DELETE', '')).status).toBe(403);
+      expect(await source.getRepository(Ticket).existsBy({ id: t.id })).toBe(true);
+    });
+
     it('honors host staff permissions with roles off', async () => {
       options.access = { staffPermissions: () => ['ticket.view', 'ticket.edit'] };
       const t = await ticket();

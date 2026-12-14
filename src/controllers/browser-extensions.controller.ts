@@ -267,7 +267,17 @@ export class ExtensionApiController {
     return {
       api_version: '1.0',
       backend: 'nestjs',
-      features: enabled ? ['auth.exchange', 'auth.revoke'] : ['auth.revoke'],
+      features: [
+        ...(enabled ? ['auth.exchange'] : []),
+        'auth.revoke',
+        'tickets.open_filter',
+        'tickets.updated_since',
+        'tickets.last_customer_reply_at',
+        'macros',
+        'tickets.macro',
+        'canned_responses',
+        'tickets.create',
+      ],
       connect_url: enabled ? web + '/agent/connect-extension' : null,
       web_url_template: web + '/agent/tickets/{reference}',
       ...(token && (await this.staff(token.userId)) ? { backend_version: version() } : {}),

@@ -367,6 +367,14 @@ export class UiDataService {
     if (flag(filters.resolved_today)) {
       query.andWhere('ticket.resolvedAt >= :resolvedSince', { resolvedSince: startOfToday() });
     }
+    if (
+      typeof filters.updated_since === 'string' &&
+      Number.isFinite(Date.parse(filters.updated_since))
+    ) {
+      query.andWhere('ticket.updatedAt >= :updatedAfter', {
+        updatedAfter: new Date(filters.updated_since),
+      });
+    }
     const hours = Number(filters.updated_within_hours);
     if (filters.updated_within_hours != null && Number.isInteger(hours) && hours > 0) {
       query.andWhere('ticket.updatedAt >= :updatedSince', {

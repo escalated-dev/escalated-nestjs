@@ -158,6 +158,8 @@ import {
 } from './listeners';
 import { TicketActionRegistry } from './services/ticket-action-registry.service';
 import { InboundEmailController } from './controllers/inbound-email.controller';
+import { StaffApiGuard, ValidateTokenGuard } from './guards/staff-api.guard';
+import { StaffApiController } from './controllers/api/staff.controller';
 import { ApiAuthController } from './controllers/api/auth.controller';
 import {
   ExtensionApiController,
@@ -478,6 +480,7 @@ const controllers = [
   AttachmentController,
   InboundEmailController,
   ApiAuthController,
+  StaffApiController,
   ExtensionApiController,
   MobileGuestController,
   PluginHttpController,
@@ -656,6 +659,8 @@ export class EscalatedModule implements NestModule {
         AgentInboxService,
         ...conditionalProviders,
         ApiTokenGuard,
+        StaffApiGuard,
+        ValidateTokenGuard,
         PermissionsGuard,
         AccessFeatureGuard,
         TwoFactorGate,
