@@ -143,6 +143,39 @@ reply does to a solved ticket: `always` reopens any solved status,
 alone. A reopened ticket moves to the `reopened` status, else the default open
 status, else `open`, as the customer's reopen action does.
 
+## Receiving messages over IMAP
+
+Install the optional clients with `npm install imapflow@^2.12.4 postal-mime@^4.2.1`.
+Set `inbound.imap` alongside the inbound reply settings on **one** scheduler
+worker. Other workers should omit this option. It defaults to off.
+
+```ts
+imap: {
+  enabled: true,
+  host: 'mail.example.org',
+  username: process.env.SUPPORT_USER!,
+  password: process.env.SUPPORT_PASSWORD!,
+  encryption: 'ssl',
+  port: 993,
+  mailbox: 'INBOX',
+},
+```
+
+Use a dedicated inbox. SSL uses implicit TLS. For STARTTLS use `tls` and
+port 143. Every minute the poller reads up to 20 unread messages, including
+older mail. It checks the first Authentication-Results header using the same
+trusted-server list as the webhook adapters. Only trust a receiving server
+that removes untrusted results claiming its identity.
+
+Handled messages, including ignored mail and rejections, are marked read.
+Routing failures and messages over 10 MiB remain unread. No mail is deleted.
+The poller imports text and HTML. To save attached files, supply a private
+`inbound.imap.attachmentStorage` implementation of `AttachmentStorage`
+whose paths the host can serve through its attachment controller. The
+configured file type and size limits apply. An existing receipt prevents
+reposting a ticket or reply, including when file storage failed afterwards.
+Check the original mailbox if a file is missing.
+
 ## Sender authentication
 
 The rule: DMARC passes for the `From` domain, or SPF and DKIM both pass for
@@ -158,7 +191,7 @@ Which results count:
   that fails with 403. `inbound.ses.verifySignature: false` turns the check
   off for a host that cannot reach Amazon SNS; the verdicts are then only as
   trustworthy as whatever sits in front of the webhook.
-- **An `Authentication-Results` header** (Postmark, Mailgun) counts only when
+- **An `Authentication-Results` header** (Postmark, Mailgun, IMAP) counts only when
   its authserv-id, the name at the start of the header, is listed in
   `trusted_authserv_ids`. Only the first such header on the message is read.
   With the list empty no header counts: while `require_authentication` is on,

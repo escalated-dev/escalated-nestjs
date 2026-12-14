@@ -206,6 +206,17 @@ export interface EscalatedModuleOptions {
     replySecret: string;
     webhookSecret: string;
     provider?: 'postmark' | 'mailgun' | 'ses' | 'sendgrid';
+    /** Optional mailbox source. Enable on one scheduler worker only. */
+    imap?: {
+      enabled: boolean;
+      host: string;
+      port?: number;
+      encryption?: 'ssl' | 'tls';
+      username: string;
+      password: string;
+      mailbox?: string;
+      attachmentStorage?: import('../services/email/attachment-downloader.service').AttachmentStorage;
+    };
     /**
      * SES through an SNS topic. Every SNS request's signature is checked
      * against the certificate AWS publishes at its SigningCertURL (https,

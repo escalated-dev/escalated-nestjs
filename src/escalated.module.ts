@@ -286,6 +286,7 @@ import { AuditLogInterceptor } from './interceptors/audit-log.interceptor';
 
 // Scheduling
 import { EscalatedSchedulerService } from './scheduling/escalated-scheduler.service';
+import { ImapPollService } from './scheduling/imap-poll.service';
 import { SchedulerHeartbeatService } from './scheduling/scheduler-heartbeat.service';
 import { EscalatedSetupCheck } from './config/setup-check';
 
@@ -660,6 +661,7 @@ export class EscalatedModule implements NestModule {
         InboundWebhookSignatureGuard,
         AuditLogInterceptor,
         EscalatedSchedulerService,
+        ...(mergedOptions.inbound?.imap?.enabled ? [ImapPollService] : []),
         SchedulerHeartbeatService,
         EscalatedSetupCheck,
         WorkflowListener,
