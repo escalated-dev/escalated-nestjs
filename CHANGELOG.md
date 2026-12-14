@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.18] - 2026-12-14
+
+### Added
+
+- Connect a browser extension through agent consent, a single-use PKCE code and a revocable token.
+- Check staff API requests, mail retries, MCP and admin pages against the shared compatibility suite in CI.
+
+### Fixed
+
+- Keep the opening message visible in MCP ticket conversations with more than 100 replies and notes.
+- Reserve staff reply addresses even when email replies are disabled. A rejected reply cannot open a new customer ticket.
+- Apply host staff permissions to REST and MCP actions when built-in roles are off.
+- Prevent duplicate tickets and replies when an inbound provider retries the same delivery.
+- Limit AI provider responses to 8 MiB.
+
+### Upgrading
+
+- Run TypeORM migrations `InboundDeliveryKey1793923200000` and `ExtensionConsent1794009600000` on the Escalated DataSource.
+- Use `@escalated-dev/escalated` 0.12.14 or later for the shared admin and agent pages.
+- To poll an IMAP mailbox, install `imapflow` and `postal-mime` and configure the scheduler worker.
+- AI assist (`ai_enabled`), the MCP server (`mcp_enabled`) and agent replies by email (`agent_replies_enabled`) remain off by default. Enable each separately in admin settings.
+- SES signature verification needs outbound HTTPS to Amazon SNS. `inbound.ses.verifySignature: false` disables it. MCP tokens are confined to the MCP endpoint and cannot download attachments. Check the current token owner and mention recipients for staff access. Internal notes stay out of notification mail.
+- `notify_agents_by_email` and `notify_requesters_by_email` control staff and requester notifications. NestJS has no workflow `send_notification` action.
+
 ## [1.2.17] - 2026-12-12
 
 AI assist (`ai_enabled`), the MCP server (`mcp_enabled`) and agent replies by email (`agent_replies_enabled`) are off by default. Enable each separately in the admin settings.
