@@ -311,6 +311,55 @@ describe('agent replies by email (booted module)', () => {
       expect(sent[0].text).toContain('The replacement ships Monday.');
     });
 
+    it('reuses an ordinary delivery and keeps the same ID from a different sender independent', async () => {
+      const before = await ticketCount();
+      const payload = {
+        To: 'support@example.test',
+        From: 'first@example.test',
+        Headers: [{ Name: 'Message-ID', Value: '<new-ticket@mail.example>' }],
+      };
+      const first = await receive(payload);
+      expect(first.result.outcome).toBe('ticket_created');
+      expect((await receive(payload)).result.outcome).toBe('ticket_created');
+      expect(await ticketCount()).toBe(before + 1);
+      await receive({ ...payload, From: 'second@example.test' });
+      expect(await ticketCount()).toBe(before + 2);
+    });
+
+    it('keeps the receipt when a listener fails after the reply insert', async () => {
+      await turnOn();
+      const { ticket } = await contactTicket();
+      const payload = {
+        To: agentAddress(ticket.id),
+        Headers: [TRUSTED_PASS, { Name: 'Message-ID', Value: '<interrupted@mail.example>' }],
+      };
+      const create = replies.create.bind(replies);
+      const failure = jest.spyOn(replies, 'create').mockImplementationOnce(async (...args) => {
+        await create(...args);
+        throw new Error('listener failed after insert');
+      });
+      try {
+        await receive(payload);
+      } finally {
+        failure.mockRestore();
+      }
+      await receive(payload);
+      expect(await repliesOn(ticket.id)).toHaveLength(1);
+    });
+
+    it('routes simultaneous deliveries of the same message only once', async () => {
+      await turnOn();
+      const { ticket, contact } = await contactTicket();
+      const payload = {
+        To: agentAddress(ticket.id),
+        Headers: [TRUSTED_PASS, { Name: 'Message-ID', Value: '<simultaneous@mail.example>' }],
+      };
+      await Promise.all([receive(payload), receive(payload)]);
+      await settle(1);
+      expect(await repliesOn(ticket.id)).toHaveLength(1);
+      expect(sent.map((mail) => mail.to)).toEqual([contact.email]);
+    });
+
     it('answers a redelivery of the same message without a second reply or email', async () => {
       await turnOn();
       const { ticket, contact } = await contactTicket();

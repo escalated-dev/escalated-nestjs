@@ -13,6 +13,7 @@ import {
 import { SlaService } from './sla.service';
 import { UserId } from '../config/user-id-column';
 import { Ticket } from '../entities/ticket.entity';
+import { saveInboundWrite } from './email/inbound-write';
 import { TicketStatus } from '../entities/ticket-status.entity';
 import {
   pickDefaultStatus,
@@ -239,7 +240,10 @@ export class TicketService {
       ticket.accountType = account.type;
       ticket.accountId = account.id;
     }
-    const saved = await this.ticketRepo.save(ticket);
+    const saved = await saveInboundWrite(this.ticketRepo, ticket, (record) => ({
+      outcome: 'ticket_created',
+      createdTicketId: record.id,
+    }));
     for (const subject of context?.subjects ?? [])
       await this.subjects?.attach(saved, subject.subjectType, subject.subjectId, subject.role);
     if (this.access?.options.targetedSlas) await this.sla?.applyToTicket(saved);
