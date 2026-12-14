@@ -570,12 +570,14 @@ describe('agent replies by email (booted module)', () => {
       expect(sent).toEqual([]);
     });
 
-    it("takes today's path for an agent-shaped address while the option is off", async () => {
+    it('reserves agent addresses while the option is off', async () => {
       const { ticket } = await contactTicket();
       const before = await ticketCount();
-      const { result } = await receive({ To: agentAddress(ticket.id) });
-      expect(result.outcome).toBe('ticket_created');
-      expect(await ticketCount()).toBe(before + 1);
+      const { result, row } = await receive({ To: agentAddress(ticket.id) });
+      expect(result.outcome).toBe('rejected');
+      expect(row.error).toBe('invalid_address');
+      expect(await ticketCount()).toBe(before);
+      expect(sent).toHaveLength(0);
     });
   });
 
@@ -725,6 +727,6 @@ describe('agent replies by email with options and department visibility', () => 
     await source
       .getRepository(EscalatedSettings)
       .save({ key: 'agent_replies_enabled', value: 'false', type: 'boolean', group: 'email' });
-    expect((await send(visible.id)).outcome).toBe('ticket_created');
+    expect(await send(visible.id)).toMatchObject({ outcome: 'rejected', error: 'invalid_address' });
   });
 });
