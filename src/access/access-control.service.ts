@@ -111,15 +111,25 @@ export class AccessControlService {
     }
   }
 
+  /** A null result means the host has left its existing guard in charge. */
+  async tokenPermissions(userId: UserId): Promise<string[] | null> {
+    if (this.enabled()) return this.userPermissions(userId);
+    const resolve = this.options?.access?.staffPermissions;
+    if (!resolve) return null;
+    const slugs = await resolve(userId);
+    return Array.isArray(slugs) ? slugs : [];
+  }
+
   /**
    * The route's permissions (route-permissions.ts) from the user's role,
    * after the host guard admitted the request to the admin or agent area.
-   * A route missing from the map is refused. Does nothing while off.
+   * Token requests can also use host grants with built-in roles off.
    */
   async enforceRoute(context: ExecutionContext): Promise<void> {
-    if (!this.enabled()) return;
     const request = context.switchToHttp().getRequest();
-    const userId = this.userId(request);
+    if (!this.enabled() && (!this.options?.access?.staffPermissions || !present(request.apiUserId)))
+      return;
+    const userId = request.apiUserId ?? this.userId(request);
     if (!userId) throw new ForbiddenException('Unauthorized.');
 
     const required = await requiredPermissions({
@@ -132,7 +142,7 @@ export class AccessControlService {
       throw new ForbiddenException('This route has no permission mapping.');
     }
 
-    const granted = await this.userPermissions(userId);
+    const granted = (await this.tokenPermissions(userId)) ?? [];
     for (const slug of required) {
       if (!granted.includes(slug)) {
         throw new ForbiddenException(`You do not have the required permission: ${slug}`);
