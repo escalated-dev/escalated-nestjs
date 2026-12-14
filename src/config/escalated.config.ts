@@ -439,6 +439,8 @@ export interface EscalatedModuleOptions {
      * `src/access/route-permissions.ts`) from the user's Escalated role.
      */
     rolesPermissions?: boolean;
+    /** Host permission slugs for REST and MCP token owners when built-in roles are off. */
+    staffPermissions?: (userId: UserId) => string[] | Promise<string[]>;
     /**
      * Staff with a confirmed TOTP enrolment must pass the two-factor challenge
      * (`/escalated/two-factor/challenge`) in their session before any admin or

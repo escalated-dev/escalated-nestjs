@@ -375,6 +375,30 @@ describe('roles & permissions switched on', () => {
   });
 });
 
+it('honors host staff permissions for API tokens with roles off', async () => {
+  const grants = jest.fn().mockResolvedValue(['ticket.view']);
+  const w = await world(false, {
+    access: { staffPermissions: grants },
+    agentGuard: ApiTokenGuard,
+    adminGuard: ApiTokenGuard,
+  });
+  try {
+    const t = await ticket(w);
+    const { plainTextToken } = await w.app.get(ApiTokenService).create({
+      name: 'token',
+      userId: 77,
+      abilities: ['agent'],
+    });
+    const headers = { authorization: `Bearer ${plainTextToken}`, accept: 'application/json' };
+    const url = `${w.base}/escalated/agent/tickets/${t.id}`;
+    expect((await fetch(url, { headers })).status).toBe(200);
+    expect((await fetch(url, { method: 'DELETE', headers })).status).toBe(403);
+    expect(String(grants.mock.calls[0][0])).toBe('77');
+  } finally {
+    await w.app.close();
+  }
+});
+
 describe('roles & permissions with API tokens', () => {
   let app: INestApplication;
   let source: DataSource;

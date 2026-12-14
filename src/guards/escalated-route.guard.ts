@@ -130,7 +130,11 @@ abstract class EscalatedRouteGroupGuard implements CanActivate {
   }
 
   private async enforcePermissions(context: ExecutionContext): Promise<void> {
-    if (!accessFeatureEnabled(this.options, 'roles_permissions')) return;
+    if (
+      !accessFeatureEnabled(this.options, 'roles_permissions') &&
+      !this.options?.access?.staffPermissions
+    )
+      return;
     let access: AccessControlService;
     try {
       access = this.moduleRef.get(AccessControlService, { strict: false });

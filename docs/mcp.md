@@ -1,5 +1,13 @@
 # Connect an AI assistant (MCP)
 
+With built-in roles off, set `access.staffPermissions` to a function that
+accepts a token owner ID and returns the permission slugs granted by the
+host. The function may be asynchronous. Staff REST and MCP token requests
+share these grants. For example, returning `['ticket.view', 'ticket.edit']`
+allows ordinary edits while withholding assignment and closure. An empty
+list denies permissioned actions. Leaving the function unset preserves the
+existing staff gate, token and visibility checks.
+
 Agents can connect their own AI assistant (Claude Code, Claude Desktop,
 Cursor, VS Code and other MCP clients) to Escalated. The assistant reads and
 works tickets as that agent, through a remote

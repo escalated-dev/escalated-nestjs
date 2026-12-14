@@ -167,8 +167,8 @@ export class McpServer {
     return { content: [{ type: 'text', text: message }], isError: true };
   }
 
-  /** null while roles & permissions is off. */
+  /** Use the same grants as staff REST for the token owner. */
   private async grantedPermissions(context: McpCallContext): Promise<string[] | null> {
-    return this.access.enabled() ? this.access.userPermissions(context.userId) : null;
+    return this.access.tokenPermissions(context.userId);
   }
 }

@@ -812,6 +812,17 @@ describe('MCP server', () => {
       );
     });
 
+    it('honors host staff permissions with roles off', async () => {
+      options.access = { staffPermissions: () => ['ticket.view', 'ticket.edit'] };
+      const t = await ticket();
+      const result = await tool('update_ticket', {
+        reference: t.referenceNumber,
+        assign_to_me: true,
+      });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain('ticket.assign');
+    });
+
     it('needs ticket.close to resolve and ticket.assign to take a ticket', async () => {
       await onlyPermissions(['ticket.view', 'ticket.edit']);
       const t = await ticket();
