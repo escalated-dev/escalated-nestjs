@@ -126,14 +126,9 @@ export class AgentEmailReplyService {
   ) {}
 
   /**
-   * The agent Reply-To this message was sent to, if any. Only looked for
-   * while agent replies are on; otherwise such a message takes today's path.
-   * The shape is enough to claim the message: whether the MAC is valid is
-   * decided in process(), so a forged address is rejected rather than opening
-   * a ticket.
+   * Reserve old agent addresses even after the host turns off replies.
    */
   async agentAddress(parsed: ParsedInboundEmail): Promise<string | null> {
-    if (!(await this.settings.agentRepliesEnabled())) return null;
     return recipientAddresses(parsed).find((address) => isAgentReplyTo(address)) ?? null;
   }
 
@@ -145,7 +140,9 @@ export class AgentEmailReplyService {
     }
 
     const verified = verifyAgentReplyTo(address, this.settings.replySecret());
-    if (!verified) return this.reject(REJECT_INVALID_ADDRESS);
+    if (!verified || !(await this.settings.agentRepliesEnabled())) {
+      return this.reject(REJECT_INVALID_ADDRESS);
+    }
     const { ticketId } = verified;
     // As the host stores it: a number for integer keys.
     const userId: UserId =
