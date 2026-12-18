@@ -232,6 +232,46 @@ describe('InboundEmailController', () => {
       SigningCertURL: 'https://sns.us-east-1.amazonaws.com/cert.pem',
     };
 
+    it('loads S3 content only after verifying the configured topic and signature', async () => {
+      const controller = await sesController();
+      verifier.verify.mockResolvedValue(true);
+      const action = { type: 'S3', bucketName: 'mail.example.org', objectKey: 'mail/a +b' };
+      const stored = {
+        ...envelope,
+        TopicArn: 'topic',
+        Message: JSON.stringify({ receipt: { action } }),
+      };
+      const raw = 'Content-Type: text/plain\r\n\r\nHello';
+      const saved = process.env;
+      process.env = {
+        ...saved,
+        ESCALATED_SES_TOPIC_ARN: 'topic',
+        ESCALATED_SES_S3_BUCKET: 'mail.example.org',
+        ESCALATED_SES_S3_KEY: 'testkey',
+        ESCALATED_SES_S3_SECRET: 'testsecret',
+        ESCALATED_SES_S3_REGION: 'us-east-1',
+      };
+      const get = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(raw));
+      try {
+        await expect(controller.receive({ ...stored, TopicArn: 'other' })).rejects.toThrow();
+        expect(get).not.toHaveBeenCalled();
+        await controller.receive(stored);
+        expect(get).toHaveBeenCalledWith(
+          'https://s3.us-east-1.amazonaws.com/mail.example.org/mail/a%20%2Bb',
+          expect.objectContaining({ redirect: 'error' }),
+        );
+        expect(sesParser.parse).toHaveBeenCalledWith(stored, Buffer.from(raw));
+        const parsed = new SESInboundParser().parse(stored, Buffer.from(raw));
+        expect(parsed.textBody).toBe('Hello');
+        get.mockResolvedValue(new Response('partial', { status: 206 }));
+        await expect(controller.receive(stored)).rejects.toThrow();
+        expect(sesParser.parse).toHaveBeenCalledTimes(1);
+      } finally {
+        process.env = saved;
+        get.mockRestore();
+      }
+    });
+
     it('refuses an SNS envelope whose signature does not verify, before parsing it', async () => {
       const controller = await sesController();
       await expect(controller.receive(envelope)).rejects.toBeInstanceOf(ForbiddenException);
