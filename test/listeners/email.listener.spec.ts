@@ -38,6 +38,20 @@ describe('EmailListener', () => {
     listener = module.get(EmailListener);
   });
 
+  it('only emails the contact after a live chat has ended', async () => {
+    contactService.findById.mockResolvedValue({ id: 42, email: 'alice@example.com' });
+    const chat = { id: 1, channel: 'chat', status: { slug: 'live' }, contactId: 42 };
+    const reply = { id: 5, body: 'Hello', type: 'reply' };
+    await listener.onTicketCreated(new TicketCreatedEvent(chat, 0));
+    await listener.onReplyCreated(new TicketReplyCreatedEvent(reply, chat, 7));
+    expect(emailService.sendTicketCreated).not.toHaveBeenCalled();
+    expect(emailService.sendReplyPosted).not.toHaveBeenCalled();
+
+    const ended = { ...chat, status: { slug: 'closed' } };
+    await listener.onReplyCreated(new TicketReplyCreatedEvent(reply, ended, 7));
+    expect(emailService.sendReplyPosted).toHaveBeenCalledTimes(1);
+  });
+
   describe('onTicketCreated', () => {
     it('sends a confirmation email when the ticket has a linked Contact', async () => {
       contactService.findById.mockResolvedValue({

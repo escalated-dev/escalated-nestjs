@@ -5,6 +5,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Reply } from '../entities/reply.entity';
 import { saveInboundWrite } from './email/inbound-write';
 import { Ticket } from '../entities/ticket.entity';
+import { ChatSession } from '../entities/chat-session.entity';
 import { TicketActivity } from '../entities/ticket-activity.entity';
 import { AgentProfile } from '../entities/agent-profile.entity';
 import { TicketFollower } from '../entities/ticket-follower.entity';
@@ -67,6 +68,15 @@ export class ReplyService {
       throw new NotFoundException(`Ticket #${ticketId} not found`);
     }
 
+    const chat =
+      ticket.channel === 'chat'
+        ? await this.ticketRepo.manager.findOne(ChatSession, {
+            where: { ticketId },
+            order: { id: 'DESC' },
+            select: { status: true },
+          })
+        : null;
+
     const reply = this.replyRepo.create({
       ticketId,
       userId,
@@ -119,7 +129,13 @@ export class ReplyService {
 
     this.eventEmitter.emit(
       ESCALATED_EVENTS.TICKET_REPLY_CREATED,
-      new TicketReplyCreatedEvent(saved, ticket, userId, followerUserIds),
+      new TicketReplyCreatedEvent(
+        saved,
+        ticket,
+        userId,
+        followerUserIds,
+        chat ? chat.status === 'waiting' || chat.status === 'active' : undefined,
+      ),
     );
 
     if (saved.isInternal) {

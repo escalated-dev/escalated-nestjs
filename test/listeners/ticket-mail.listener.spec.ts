@@ -341,6 +341,13 @@ describe('TicketMailListener', () => {
       expect(sent).toEqual([]);
     });
 
+    it('does not mail the requester or assignee for a live chat opening', async () => {
+      await listener.onTicketCreated(
+        new TicketCreatedEvent(ticket({ channel: 'chat', status: { slug: 'live' } }), REQUESTER),
+      );
+      expect(sent).toEqual([]);
+    });
+
     it('sends nothing for live chat lines or system lines', async () => {
       await listener.onReplyCreated(
         new TicketReplyCreatedEvent(
