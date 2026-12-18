@@ -46,7 +46,15 @@ export class TicketReplyCreatedEvent {
      * user table and cannot resolve their emails itself. See issue #74.
      */
     public readonly followerUserIds: UserId[] = [],
+    /** Capture the session state at reply time, even when ticket.status is unloaded. */
+    public readonly isLiveChat?: boolean,
   ) {}
+}
+
+export function isLiveChatReply(event: TicketReplyCreatedEvent): boolean {
+  return (
+    event.isLiveChat ?? (event.ticket?.channel === 'chat' && event.ticket.status?.slug === 'live')
+  );
 }
 
 export class TicketMergedEvent {

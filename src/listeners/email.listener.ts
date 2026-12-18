@@ -4,6 +4,7 @@ import { EmailService } from '../services/email/email.service';
 import { ContactService } from '../services/contact.service';
 import {
   ESCALATED_EVENTS,
+  isLiveChatReply,
   TicketCreatedEvent,
   TicketReplyCreatedEvent,
   TicketSignupInviteEvent,
@@ -26,6 +27,7 @@ export class EmailListener {
 
   @OnEvent(ESCALATED_EVENTS.TICKET_CREATED)
   async onTicketCreated(event: TicketCreatedEvent): Promise<void> {
+    if (event.ticket?.channel === 'chat') return;
     const ticket = event.ticket as {
       id: number;
       referenceNumber: string;
@@ -72,7 +74,7 @@ export class EmailListener {
       requesterId?: unknown;
     };
 
-    if (reply.isInternal || reply.type === 'note') return;
+    if (isLiveChatReply(event) || reply.isInternal || reply.type === 'note') return;
     if (!ticket.contactId) return;
     // Only notify the requester of replies written by someone else (agents),
     // as Laravel does. Mailing customers their own replies (inbound email,

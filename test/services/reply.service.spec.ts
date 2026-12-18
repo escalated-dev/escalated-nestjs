@@ -89,6 +89,19 @@ describe('ReplyService', () => {
     eventEmitter = module.get(EventEmitter2);
   });
 
+  it.each(['waiting', 'active', 'ended'])(
+    'reports the %s chat session on the reply event',
+    async (status) => {
+      ticketRepo.findOne.mockResolvedValue({ ...mockTicket, channel: 'chat' });
+      ticketRepo.manager = { findOne: jest.fn().mockResolvedValue({ status }) };
+      await service.create(1, { body: 'Hello' }, 2);
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        ESCALATED_EVENTS.TICKET_REPLY_CREATED,
+        expect.objectContaining({ isLiveChat: status !== 'ended' }),
+      );
+    },
+  );
+
   it('should be defined', () => {
     expect(service).toBeDefined();
   });

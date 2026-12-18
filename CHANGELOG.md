@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep chat openings and messages out of ticket emails to staff, requesters and contacts. Use the current chat session to resume email for replies after the session ends.
+
 ## [1.2.18] - 2026-12-14
 
 ### Added

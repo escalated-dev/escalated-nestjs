@@ -8,6 +8,7 @@ import type { UserId } from '../config/user-id-column';
 import { TicketStatus } from '../entities/ticket-status.entity';
 import {
   ESCALATED_EVENTS,
+  isLiveChatReply,
   TicketAssignedEvent,
   TicketCreatedEvent,
   TicketReplyCreatedEvent,
@@ -77,6 +78,7 @@ export class TicketMailListener {
   @OnEvent(ESCALATED_EVENTS.TICKET_CREATED)
   async onTicketCreated(event: TicketCreatedEvent): Promise<void> {
     const ticket = event.ticket as EventTicket;
+    if (ticket?.channel === 'chat') return;
     await this.safely('ticket.created', ticket, async (on) => {
       const to: MailRecipient[] = [];
       if (on.requesters && !ticket.contactId) {
@@ -109,7 +111,7 @@ export class TicketMailListener {
     const type = reply.type ?? 'reply';
     // Notes and system lines are not mail, and a live chat is answered in the chat.
     if (type !== 'reply' || reply.isInternal) return;
-    if (ticket?.channel === 'chat' && ticket.status?.slug === 'live') return;
+    if (isLiveChatReply(event)) return;
     const author = event.userId ?? reply.userId ?? null;
 
     await this.safely('reply.created', ticket, async (on) => {
