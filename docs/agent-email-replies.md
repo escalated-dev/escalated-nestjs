@@ -241,3 +241,22 @@ Outlook's `divRplyFwdMsg` / `appendonsend` or border-top header block, or
 text matching the lines above, and then saved as text, as inbound replies
 always are here. If nothing is left above the cut, a requester's reply is kept
 whole and an agent's is rejected (`empty_body`).
+
+## SES mail stored in S3
+
+Set `ESCALATED_SES_TOPIC_ARN` to the exact SNS topic ARN and keep signature verification enabled. Both checks are required before a storage read.
+
+For an SES receipt rule that stores raw MIME in S3, send its notifications to the
+configured SNS topic. Restrict who can publish to that topic. Grant the reader
+`s3:GetObject` only on the mail prefix. Use a dedicated bucket with no unrelated
+files. The reader expects raw MIME and cannot decrypt SES client-side encryption.
+
+Set `ESCALATED_SES_S3_BUCKET` to that exact bucket and `ESCALATED_SES_S3_REGION`
+to its region. Use `ESCALATED_SES_S3_KEY`, `ESCALATED_SES_S3_SECRET` and optionally
+`ESCALATED_SES_S3_SESSION_TOKEN`, or the standard `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`. Keep credentials outside source control.
+
+Inline content takes precedence. With no bucket or a different bucket, the
+adapter makes no S3 request and retains its previous behavior. For the configured
+bucket, a failed, incomplete, empty or oversized read (over 40 MiB) returns HTTP
+500 so SNS can retry before a ticket is created.

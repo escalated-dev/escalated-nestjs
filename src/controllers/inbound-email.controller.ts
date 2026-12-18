@@ -1,3 +1,4 @@
+import { readStoredSes } from '../services/email/ses-storage';
 import {
   Body,
   Controller,
@@ -47,7 +48,9 @@ export class InboundEmailController {
     const provider = this.options.inbound?.provider ?? 'postmark';
     if (provider === 'ses') body = await this.verifiedSnsEnvelope(body);
     const parser = this.pickParser(provider);
-    const parsed = parser.parse(body);
+    // Only the signed envelope is persisted, never a second copy of the stored MIME.
+    const raw = provider === 'ses' ? await this.loadStoredMessage(body) : undefined;
+    const parsed = raw ? this.sesParser.parse(body, raw) : parser.parse(body);
 
     const receipt = await deliverInbound(
       this.inboundRepo,
@@ -57,6 +60,24 @@ export class InboundEmailController {
       (body ?? {}) as Record<string, unknown>,
     );
     return { ok: receipt.outcome !== 'error', outcome: receipt.outcome };
+  }
+
+  private async loadStoredMessage(body: unknown): Promise<Buffer | undefined> {
+    const envelope = body as { Type?: string; Message?: string; TopicArn?: string } | null;
+    if (
+      envelope?.Type !== 'Notification' ||
+      !envelope.Message ||
+      !process.env.ESCALATED_SES_S3_BUCKET
+    )
+      return undefined;
+    const message = JSON.parse(envelope.Message);
+    if (message.content) return undefined;
+    const topic = process.env.ESCALATED_SES_TOPIC_ARN;
+    const verified =
+      this.options.inbound?.ses?.verifySignature !== false &&
+      !!topic &&
+      envelope.TopicArn === topic;
+    return readStoredSes(message.receipt?.action, verified);
   }
 
   /**

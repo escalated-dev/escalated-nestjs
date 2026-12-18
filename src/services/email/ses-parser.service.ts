@@ -72,7 +72,7 @@ export class SESSubscriptionConfirmationError extends Error {
  */
 @Injectable()
 export class SESInboundParser implements InboundEmailParser {
-  parse(payload: unknown): ParsedInboundEmail {
+  parse(payload: unknown, storedMime?: Buffer): ParsedInboundEmail {
     const envelope = (payload ?? {}) as SNSEnvelope;
 
     switch (envelope.Type) {
@@ -115,7 +115,7 @@ export class SESInboundParser implements InboundEmailParser {
       .map((s) => s.trim())
       .filter((s) => s.length > 0);
 
-    const { text, html } = extractBody(notification.content ?? '');
+    const { text, html } = extractBody(storedMime ?? notification.content ?? '');
     const orderedHeaders = (mail.headers ?? [])
       .filter((entry) => typeof entry?.name === 'string' && entry.name !== '')
       .map((entry) => ({ name: entry.name as string, value: String(entry.value ?? '') }));
@@ -183,12 +183,14 @@ function extractHeaders(entries: Array<{ name?: string; value?: string }>): Reco
  * {@code { text: null, html: null }} when the field is absent,
  * malformed, or the MIME parse fails.
  */
-function extractBody(contentB64: string): { text: string | null; html: string | null } {
-  if (!contentB64) return { text: null, html: null };
+function extractBody(content: string | Buffer): { text: string | null; html: string | null } {
+  if (!content) return { text: null, html: null };
 
   let raw: string;
   try {
-    raw = Buffer.from(contentB64, 'base64').toString('utf-8');
+    raw = (typeof content === 'string' ? Buffer.from(content, 'base64') : content).toString(
+      'utf-8',
+    );
   } catch {
     return { text: null, html: null };
   }
