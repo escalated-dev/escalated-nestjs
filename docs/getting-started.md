@@ -243,6 +243,25 @@ EscalatedModule.forRoot({
 
 When `mail` is absent, the `MailerModule` is not registered and `EmailService` silently no-ops — modules boot cleanly without a transport.
 
+The 3.x mailer can install older versions of `glob` and `minimatch`. npm only
+applies overrides from the root project. If `npm audit --omit=dev` flags
+that dependency chain, merge this entry into your application's
+`package.json` on Node 20 or 22 and later.
+
+```json
+{
+  "overrides": {
+    "@nestjs-modules/mailer": {
+      "glob": "^15.0.8"
+    }
+  }
+}
+```
+
+Run `npm install`, review the lockfile, then check `npm ls glob minimatch --omit=dev`
+and `npm audit --omit=dev`. Remove the override once the mailer resolves
+patched versions on its own.
+
 #### Inbound email (`inbound`)
 
 ```typescript
