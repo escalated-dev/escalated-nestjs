@@ -7,13 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.19] - 2026-12-19
+
 ### Added
 
-- Read inbound SES messages from a configured S3 bucket. Failed reads return HTTP 500 so SNS can retry. See [setup](docs/agent-email-replies.md#ses-mail-stored-in-s3).
+- Read inbound SES messages from a configured S3 bucket. Failed reads return HTTP 500 so SNS can retry. See [setup](https://github.com/escalated-dev/escalated-nestjs/blob/v1.2.19/docs/agent-email-replies.md#ses-mail-stored-in-s3).
 
 ### Fixed
 
 - Keep chat openings and messages out of ticket emails to staff, requesters and contacts. Use the current chat session to resume email for replies after the session ends.
+- Update Nodemailer. npm hosts using the 3.x mailer should check their production dependency tree and follow the [override instructions](https://github.com/escalated-dev/escalated-nestjs/blob/v1.2.19/docs/getting-started.md#outbound-email-mail) if needed.
+
+### Upgrading
+
+- This patch adds no database migrations.
+- Use `@escalated-dev/escalated` 0.12.14 or later for shared pages.
+- SES signature verification needs outbound HTTPS to Amazon SNS. `inbound.ses.verifySignature: false` disables it. MCP tokens are confined to the MCP endpoint and cannot download attachments. Check the current token owner and mention recipients for staff access. Internal notes stay out of notification mail.
+- `notify_agents_by_email` and `notify_requesters_by_email` control staff and requester notifications. NestJS has no workflow `send_notification` action.
+- S3 retrieval stays off unless you configure a bucket. Allow the reader to access only the mail prefix.
+- AI assist (`ai_enabled`), the MCP server (`mcp_enabled`) and agent replies by email (`agent_replies_enabled`) remain off by default. Each has its own admin setting.
 
 ## [1.2.18] - 2026-12-14
 
