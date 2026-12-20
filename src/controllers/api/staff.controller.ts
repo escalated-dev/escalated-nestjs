@@ -12,6 +12,7 @@ import {
   HttpCode,
   UnprocessableEntityException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { ApiTokenAbility } from '../../guards/api-token.guard';
@@ -247,11 +248,14 @@ export class StaffApiController {
 
   @Post('tickets/:ref/macro')
   @HttpCode(200)
-  async macro(@Req() req: any, @Param('ref') ref: string, @Body('macro_id') id: number) {
+  async macro(@Req() req: any, @Param('ref') ref: string, @Body('macro_id') id: unknown) {
     req.requireStaff('ticket.edit', 'macro.view');
     const ticket = await this.ui.ticket(ref);
-    const macro = (await this.ui.macros(req.apiUserId)).find((m) => m.id === Number(id));
-    if (!macro) invalid('macro_id');
+    const wanted = typeof id === 'string' && /^\d+$/.test(id) ? Number(id) : id;
+    if (!Number.isSafeInteger(wanted)) invalid('macro_id');
+    // Unknown, or neither shared nor the caller's: the same 404 either way.
+    const macro = (await this.ui.macros(req.apiUserId)).find((m) => m.id === wanted);
+    if (!macro) throw new NotFoundException({ message: 'Macro not found.' });
     for (const action of macro.actions) {
       if (['set_status', 'status'].includes(action.type))
         await this.checkedStatus(req, action.value);
@@ -268,7 +272,7 @@ export class StaffApiController {
       }
     }
     await this.macros.execute(macro.id, ticket.id, req.apiUserId);
-    return { message: 'Applied ' + macro.name + '.' };
+    return { message: `Macro "${macro.name}" applied.` };
   }
 
   @Get('agents')
