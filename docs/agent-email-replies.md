@@ -260,3 +260,10 @@ Inline content takes precedence. With no bucket or a different bucket, the
 adapter makes no S3 request and retains its previous behavior. For the configured
 bucket, a failed, incomplete, empty or oversized read (over 40 MiB) returns HTTP
 500 so SNS can retry before a ticket is created.
+
+To keep the attachments of stored mail, install the optional `postal-mime`
+package and set `inbound.ses.attachmentStorage` (an `AttachmentStorage`, such as
+`LocalFileAttachmentStorage`). They are saved on the new ticket or reply under
+the upload rules IMAP uses: at most `maxFileSize` bytes each (default 10 MiB) and
+a type in `allowedFileTypes`. Skipped files, a missing storage and storage errors
+are logged; the message itself is still delivered.

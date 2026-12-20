@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep the attachments of SES mail stored in S3. With the new `inbound.ses.attachmentStorage` option and the optional `postal-mime` package, they are saved on the ticket or reply under the same `maxFileSize` and `allowedFileTypes` rules as IMAP mail. Without a storage, dropped attachments are logged.
+
 ## [1.2.19] - 2026-12-19
 
 ### Added
