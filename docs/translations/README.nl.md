@@ -168,7 +168,12 @@
 ## Snel aan de slag
 
 ```bash
-npm install @escalated-dev/escalated-nestjs
+git clone --depth 1 --branch v1.2.19 https://github.com/escalated-dev/escalated-nestjs.git ../escalated-nestjs
+npm --prefix ../escalated-nestjs ci
+npm --prefix ../escalated-nestjs run build
+mkdir -p escalated-packages
+npm pack ../escalated-nestjs --pack-destination escalated-packages
+npm install ./escalated-packages/escalated-dev-escalated-nestjs-1.2.19.tgz
 ```
 
 Voeg daarna `EscalatedModule.forRoot()` toe aan je `AppModule` met je eigen `adminGuard`, `agentGuard` en `customerGuard`, en zet `ui: { enabled: true }` om de schermen te serveren (die staan standaard uit). Vereist Node.js 22+, NestJS 11 en TypeORM 0.3. De [handleiding om te beginnen](../getting-started.md) behandelt elke optie.

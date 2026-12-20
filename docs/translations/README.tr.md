@@ -168,7 +168,12 @@
 ## Hızlı başlangıç
 
 ```bash
-npm install @escalated-dev/escalated-nestjs
+git clone --depth 1 --branch v1.2.19 https://github.com/escalated-dev/escalated-nestjs.git ../escalated-nestjs
+npm --prefix ../escalated-nestjs ci
+npm --prefix ../escalated-nestjs run build
+mkdir -p escalated-packages
+npm pack ../escalated-nestjs --pack-destination escalated-packages
+npm install ./escalated-packages/escalated-dev-escalated-nestjs-1.2.19.tgz
 ```
 
 Ardından `EscalatedModule.forRoot()` modülünü kendi `adminGuard`, `agentGuard` ve `customerGuard` değerlerinle `AppModule` içine ekle ve ekranları sunmak için `ui: { enabled: true }` ayarla (varsayılan olarak kapalıdır). Node.js 22+, NestJS 11 ve TypeORM 0.3 gerekir. [Başlangıç kılavuzu](../getting-started.md) tüm seçenekleri anlatır.

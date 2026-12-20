@@ -169,9 +169,18 @@
 
 The shared agent and admin pages require `@escalated-dev/escalated` 0.12.14 or later.
 
+The package is not on npm. From your app's directory, build the tagged GitHub release and install the archive (needs Git; the [Escalated installer](https://github.com/escalated-dev/escalated/blob/main/installer/README.md) runs the same build and checks the release commit). Keep `escalated-packages/` with the app so lockfile installs keep working.
+
 ```bash
-npm install @escalated-dev/escalated-nestjs
+git clone --depth 1 --branch v1.2.19 https://github.com/escalated-dev/escalated-nestjs.git ../escalated-nestjs
+npm --prefix ../escalated-nestjs ci
+npm --prefix ../escalated-nestjs run build
+mkdir -p escalated-packages
+npm pack ../escalated-nestjs --pack-destination escalated-packages
+npm install ./escalated-packages/escalated-dev-escalated-nestjs-1.2.19.tgz
 ```
+
+Once the package is published to npm, `npm install @escalated-dev/escalated-nestjs` replaces these steps.
 
 Then add `EscalatedModule.forRoot()` to your `AppModule` with your own `adminGuard`, `agentGuard` and `customerGuard`, and set `ui: { enabled: true }` to serve the screens (they are off by default). Needs Node.js 22+, NestJS 11 and TypeORM 0.3. The [getting started guide](docs/getting-started.md) covers every option, including the [recurring jobs](docs/getting-started.md#required-schedule-the-recurring-jobs) an app that does not stay up must schedule itself, and [staff-only installs](docs/getting-started.md#staff-only-installs).
 

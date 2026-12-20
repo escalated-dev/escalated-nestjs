@@ -14,9 +14,25 @@ engine mismatch, installed-host checks and held major upgrades.
 
 ## Installation
 
+The package is not on npm. Run these from your app's directory: they build
+the tagged GitHub release next to it and install the archive. Keep
+`escalated-packages/` with the app (commit it, or keep it wherever your
+deploys install from) so installs from the lockfile keep working. The
+[Escalated installer](https://github.com/escalated-dev/escalated/blob/main/installer/README.md)
+runs the same build and checks the release commit first.
+
 ```bash
-npm install @escalated-dev/escalated-nestjs
+git clone --depth 1 --branch v1.2.19 https://github.com/escalated-dev/escalated-nestjs.git ../escalated-nestjs
+npm --prefix ../escalated-nestjs ci
+npm --prefix ../escalated-nestjs run build
+mkdir -p escalated-packages
+npm pack ../escalated-nestjs --pack-destination escalated-packages
+npm install ./escalated-packages/escalated-dev-escalated-nestjs-1.2.19.tgz
 ```
+
+For a later release, change both version numbers. Once the package is
+published to npm, `npm install @escalated-dev/escalated-nestjs` replaces
+these steps.
 
 ## Setup
 
