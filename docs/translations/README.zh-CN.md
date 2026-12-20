@@ -168,7 +168,12 @@
 ## 快速开始
 
 ```bash
-npm install @escalated-dev/escalated-nestjs
+git clone --depth 1 --branch v1.2.19 https://github.com/escalated-dev/escalated-nestjs.git ../escalated-nestjs
+npm --prefix ../escalated-nestjs ci
+npm --prefix ../escalated-nestjs run build
+mkdir -p escalated-packages
+npm pack ../escalated-nestjs --pack-destination escalated-packages
+npm install ./escalated-packages/escalated-dev-escalated-nestjs-1.2.19.tgz
 ```
 
 然后在你的 `AppModule` 中添加 `EscalatedModule.forRoot()`，传入你自己的 `adminGuard`、`agentGuard` 和 `customerGuard`，并设置 `ui: { enabled: true }` 来提供界面（默认关闭）。需要 Node.js 22+、NestJS 11 和 TypeORM 0.3。[入门指南](../getting-started.md)介绍了所有选项。

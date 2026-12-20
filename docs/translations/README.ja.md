@@ -168,7 +168,12 @@
 ## クイックスタート
 
 ```bash
-npm install @escalated-dev/escalated-nestjs
+git clone --depth 1 --branch v1.2.19 https://github.com/escalated-dev/escalated-nestjs.git ../escalated-nestjs
+npm --prefix ../escalated-nestjs ci
+npm --prefix ../escalated-nestjs run build
+mkdir -p escalated-packages
+npm pack ../escalated-nestjs --pack-destination escalated-packages
+npm install ./escalated-packages/escalated-dev-escalated-nestjs-1.2.19.tgz
 ```
 
 次に、独自の `adminGuard`、`agentGuard`、`customerGuard` を指定して `EscalatedModule.forRoot()` を `AppModule` に追加し、画面を配信するために `ui: { enabled: true }` を設定します(デフォルトでは無効です)。Node.js 22+、NestJS 11、TypeORM 0.3 が必要です。すべてのオプションは[スタートガイド](../getting-started.md)で説明しています。

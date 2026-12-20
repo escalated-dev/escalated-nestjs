@@ -168,7 +168,12 @@
 ## Schnellstart
 
 ```bash
-npm install @escalated-dev/escalated-nestjs
+git clone --depth 1 --branch v1.2.19 https://github.com/escalated-dev/escalated-nestjs.git ../escalated-nestjs
+npm --prefix ../escalated-nestjs ci
+npm --prefix ../escalated-nestjs run build
+mkdir -p escalated-packages
+npm pack ../escalated-nestjs --pack-destination escalated-packages
+npm install ./escalated-packages/escalated-dev-escalated-nestjs-1.2.19.tgz
 ```
 
 Füge danach `EscalatedModule.forRoot()` mit deinem eigenen `adminGuard`, `agentGuard` und `customerGuard` zu deinem `AppModule` hinzu und setze `ui: { enabled: true }`, damit die Oberflächen ausgeliefert werden (standardmäßig sind sie aus). Voraussetzungen: Node.js 22+, NestJS 11 und TypeORM 0.3. Die [Einstiegsanleitung](../getting-started.md) erklärt jede Option.
