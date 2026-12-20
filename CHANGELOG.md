@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Staff API `POST /tickets/{reference}/macro` now answers `Macro "<name>" applied.` as staff API contract v1 says. An unknown macro, or one that is neither shared nor yours, is 404 instead of 422. A missing or non-integer `macro_id` is still 422.
 
+### Documentation
+
+- The quick start and getting started guide build the tagged GitHub release and install the archive, because the package is not on npm.
+
 ## [1.2.19] - 2026-12-19
 
 ### Added
