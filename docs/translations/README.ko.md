@@ -168,7 +168,12 @@
 ## 빠른 시작
 
 ```bash
-npm install @escalated-dev/escalated-nestjs
+git clone --depth 1 --branch v1.2.19 https://github.com/escalated-dev/escalated-nestjs.git ../escalated-nestjs
+npm --prefix ../escalated-nestjs ci
+npm --prefix ../escalated-nestjs run build
+mkdir -p escalated-packages
+npm pack ../escalated-nestjs --pack-destination escalated-packages
+npm install ./escalated-packages/escalated-dev-escalated-nestjs-1.2.19.tgz
 ```
 
 그런 다음 직접 만든 `adminGuard`, `agentGuard`, `customerGuard`와 함께 `EscalatedModule.forRoot()`를 `AppModule`에 추가하고, 화면을 제공하려면 `ui: { enabled: true }`를 설정하세요(기본값은 꺼져 있습니다). Node.js 22+, NestJS 11, TypeORM 0.3이 필요합니다. 모든 옵션은 [시작 가이드](../getting-started.md)에서 설명합니다.

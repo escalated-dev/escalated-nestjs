@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- The quick start and getting started guide build the tagged GitHub release and install the archive, because the package is not on npm.
+
 ## [1.2.19] - 2026-12-19
 
 ### Added
