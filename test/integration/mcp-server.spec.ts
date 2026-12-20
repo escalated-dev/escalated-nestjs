@@ -9,6 +9,7 @@ import {
   Department,
   EscalatedSettings,
   KbArticle,
+  Macro,
   Permission,
   Reply,
   Role,
@@ -831,6 +832,40 @@ describe('MCP server', () => {
       );
       expect((await send('DELETE', '')).status).toBe(403);
       expect(await source.getRepository(Ticket).existsBy({ id: t.id })).toBe(true);
+    });
+
+    it('answers the staff macro route as staff API contract v1 says', async () => {
+      const t = await ticket({ priority: 'low' });
+      const bearer = await makeToken(AGENT, { kind: null, abilities: ['agent'] });
+      const apply = async (body: object) =>
+        fetch(base + '/escalated/api/v1/tickets/' + t.referenceNumber + '/macro', {
+          method: 'POST',
+          headers: { authorization: 'Bearer ' + bearer, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+      const macros = source.getRepository(Macro);
+      const shared = await macros.save({
+        name: 'Raise priority',
+        actions: [{ type: 'priority', value: 'high' }],
+        scope: 'shared',
+      });
+      const hidden = await macros.save({
+        name: 'Private',
+        actions: [{ type: 'priority', value: 'urgent' }],
+        scope: 'personal',
+        createdBy: OTHER_AGENT,
+      } as any);
+
+      expect((await apply({ macro_id: hidden.id })).status).toBe(404);
+      expect((await apply({ macro_id: 2147483000 })).status).toBe(404);
+      expect((await apply({})).status).toBe(422);
+      expect((await apply({ macro_id: 'abc' })).status).toBe(422);
+      const res = await apply({ macro_id: shared.id });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ message: 'Macro "Raise priority" applied.' });
+      expect((await source.getRepository(Ticket).findOneByOrFail({ id: t.id })).priority).toBe(
+        'high',
+      );
     });
 
     it('honors host staff permissions with roles off', async () => {
