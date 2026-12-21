@@ -1,12 +1,13 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { Repository } from 'typeorm';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
 import { Attachment } from '../entities/attachment.entity';
 import { InboundEmail } from '../entities/inbound-email.entity';
 import { deliverInbound } from '../services/email/deliver-inbound';
+import { saveInboundAttachments } from '../services/email/inbound-attachments';
 import { InboundRouterService } from '../services/email/inbound-router.service';
 import { htmlToText } from '../services/email/quoted-reply';
 import { fromOrderedHeaders } from '../services/email/sender-authentication';
@@ -121,43 +122,14 @@ export class ImapPollService {
       },
       { uid, uidValidity: String(validity) },
     );
-    const ticketId = result.createdTicketId ?? result.matchedTicketId;
-    if (
-      config.attachmentStorage &&
-      ticketId &&
-      (result.outcome === 'ticket_created' ||
-        (result.outcome === 'reply_added' && result.createdReplyId))
-    ) {
-      for (const file of mail.attachments) {
-        const fileName = (file.filename || 'attachment')
-          .replace(/[^\p{L}\p{N}_. -]/gu, '_')
-          .slice(-255);
-        const mimeType = file.mimeType.toLowerCase();
-        const content =
-          typeof file.content === 'string'
-            ? Buffer.from(file.content)
-            : Buffer.from(new Uint8Array(file.content));
-        if (content.length > (this.options.maxFileSize ?? MAX_BYTES)) continue;
-        if (
-          !this.options.allowedFileTypes?.some((rule) =>
-            rule.startsWith('.')
-              ? fileName.toLowerCase().endsWith(rule)
-              : rule.endsWith('/*')
-                ? mimeType.startsWith(rule.slice(0, -1))
-                : rule === mimeType,
-          )
-        )
-          continue;
-        const filePath = await config.attachmentStorage.put(randomUUID(), content, mimeType);
-        await this.attachments.save({
-          ticketId,
-          replyId: result.createdReplyId,
-          fileName,
-          filePath,
-          mimeType,
-          fileSize: content.length,
-        });
-      }
+    if (config.attachmentStorage) {
+      await saveInboundAttachments(
+        this.attachments,
+        config.attachmentStorage,
+        this.options,
+        result,
+        mail.attachments,
+      );
     }
     return result.outcome !== 'error';
   }

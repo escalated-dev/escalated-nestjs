@@ -224,7 +224,17 @@ export interface EscalatedModuleOptions {
      * 403. Set `verifySignature: false` only for a host that cannot reach
      * Amazon SNS, and only behind something else that authenticates SNS.
      */
-    ses?: { verifySignature?: boolean };
+    ses?: {
+      verifySignature?: boolean;
+      /**
+       * Saves the attachments of mail SES stored in S3 (see
+       * docs/agent-email-replies.md), under the `maxFileSize` and
+       * `allowedFileTypes` rules, as IMAP does. Needs the optional
+       * `postal-mime` package. Without it, attachments are dropped and a
+       * warning is logged.
+       */
+      attachmentStorage?: AttachmentStorage;
+    };
     /**
      * Agent replies by email (docs/agent-email-replies.md): staff answer a
      * ticket notification from their own mailbox and the reply posts on the

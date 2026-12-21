@@ -8,6 +8,7 @@ import { MailgunInboundParser } from '../../src/services/email/mailgun-parser.se
 import { SESInboundParser } from '../../src/services/email/ses-parser.service';
 import { SnsSignatureVerifier } from '../../src/services/email/sns-signature';
 import { InboundEmail } from '../../src/entities/inbound-email.entity';
+import { Attachment } from '../../src/entities/attachment.entity';
 import { ESCALATED_OPTIONS } from '../../src/config/escalated.config';
 
 describe('InboundEmailController', () => {
@@ -270,6 +271,98 @@ describe('InboundEmailController', () => {
         process.env = saved;
         get.mockRestore();
       }
+    });
+
+    it('saves the attachments of a stored message under the upload rules', async () => {
+      const storage = { put: jest.fn(async (name: string) => 'stored/' + name) };
+      const attachmentRepo = { save: jest.fn(async (x) => ({ id: 7, ...x })) };
+      const module: TestingModule = await Test.createTestingModule({
+        controllers: [InboundEmailController],
+        providers: [
+          { provide: InboundRouterService, useValue: router },
+          { provide: PostmarkInboundParser, useValue: parser },
+          { provide: MailgunInboundParser, useValue: { parse: jest.fn() } },
+          { provide: SESInboundParser, useValue: new SESInboundParser() },
+          {
+            provide: SnsSignatureVerifier,
+            useValue: { verify: jest.fn().mockResolvedValue(true) },
+          },
+          { provide: getRepositoryToken(InboundEmail), useValue: inboundRepo },
+          { provide: getRepositoryToken(Attachment), useValue: attachmentRepo },
+          {
+            provide: ESCALATED_OPTIONS,
+            useValue: {
+              maxFileSize: 1024,
+              allowedFileTypes: ['application/pdf'],
+              inbound: {
+                provider: 'ses',
+                replyDomain: 'x',
+                replySecret: 'y',
+                webhookSecret: 'z',
+                ses: { attachmentStorage: storage },
+              },
+            },
+          },
+        ],
+      }).compile();
+      const controller = module.get(InboundEmailController);
+      const action = { type: 'S3', bucketName: 'mail-bucket', objectKey: 'mail/1' };
+      const stored = {
+        Type: 'Notification',
+        TopicArn: 'topic',
+        Message: JSON.stringify({
+          mail: { commonHeaders: { from: ['alice@x.com'], to: ['support@x.com'], subject: 'hi' } },
+          receipt: { action },
+        }),
+      };
+      const part = (headers: string, body: string) =>
+        '--b1\r\n' + headers + '\r\n\r\n' + body + '\r\n';
+      const raw =
+        'Content-Type: multipart/mixed; boundary="b1"\r\n\r\n' +
+        part('Content-Type: text/plain', 'Hello') +
+        part(
+          'Content-Type: application/pdf; name="a.pdf"\r\nContent-Disposition: attachment; filename="a.pdf"\r\nContent-Transfer-Encoding: base64',
+          Buffer.from('%PDF-1.4 small').toString('base64'),
+        ) +
+        part(
+          'Content-Type: application/x-msdownload\r\nContent-Disposition: attachment; filename="run.exe"\r\nContent-Transfer-Encoding: base64',
+          Buffer.from('MZ').toString('base64'),
+        ) +
+        part(
+          'Content-Type: application/pdf\r\nContent-Disposition: attachment; filename="big.pdf"\r\nContent-Transfer-Encoding: base64',
+          Buffer.alloc(2048, 1).toString('base64'),
+        ) +
+        '--b1--\r\n';
+      const saved = process.env;
+      process.env = {
+        ...saved,
+        ESCALATED_SES_TOPIC_ARN: 'topic',
+        ESCALATED_SES_S3_BUCKET: 'mail-bucket',
+        ESCALATED_SES_S3_KEY: 'testkey',
+        ESCALATED_SES_S3_SECRET: 'testsecret',
+      };
+      const get = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(raw));
+      try {
+        expect(await controller.receive(stored)).toEqual({ ok: true, outcome: 'ticket_created' });
+      } finally {
+        process.env = saved;
+        get.mockRestore();
+      }
+      expect(storage.put).toHaveBeenCalledTimes(1);
+      expect(storage.put).toHaveBeenCalledWith(
+        expect.any(String),
+        Buffer.from('%PDF-1.4 small'),
+        'application/pdf',
+      );
+      expect(attachmentRepo.save).toHaveBeenCalledTimes(1);
+      expect(attachmentRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ticketId: 42,
+          fileName: 'a.pdf',
+          mimeType: 'application/pdf',
+          fileSize: 14,
+        }),
+      );
     });
 
     it('refuses an SNS envelope whose signature does not verify, before parsing it', async () => {

@@ -18,6 +18,13 @@ import { SESInboundParser } from '../services/email/ses-parser.service';
 import { SnsSignatureVerifier } from '../services/email/sns-signature';
 import type { InboundEmailParser } from '../services/email/inbound-parser.interface';
 import { InboundEmail } from '../entities/inbound-email.entity';
+import { Attachment } from '../entities/attachment.entity';
+import {
+  acceptsAttachments,
+  saveInboundAttachments,
+  type DeliveredInbound,
+  type InboundFile,
+} from '../services/email/inbound-attachments';
 import { InboundWebhookSignatureGuard } from '../guards/inbound-webhook-signature.guard';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
 
@@ -36,6 +43,9 @@ export class InboundEmailController {
     @Inject(ESCALATED_OPTIONS)
     private readonly options: EscalatedModuleOptions,
     @Optional() sns?: SnsSignatureVerifier,
+    @Optional()
+    @InjectRepository(Attachment)
+    private readonly attachments?: Repository<Attachment>,
   ) {
     this.sns = sns ?? new SnsSignatureVerifier();
   }
@@ -59,7 +69,52 @@ export class InboundEmailController {
       parsed,
       (body ?? {}) as Record<string, unknown>,
     );
+    if (raw && acceptsAttachments(receipt)) await this.saveStoredAttachments(raw, receipt);
     return { ok: receipt.outcome !== 'error', outcome: receipt.outcome };
+  }
+
+  /**
+   * The attachments of a message SES stored in S3, saved through
+   * `inbound.ses.attachmentStorage` under the upload rules, as IMAP saves
+   * them. The message is already delivered, so a failure here is logged and
+   * not retried.
+   */
+  private async saveStoredAttachments(raw: Buffer, receipt: DeliveredInbound): Promise<void> {
+    let files: InboundFile[];
+    try {
+      const { default: PostalMime } = await import('postal-mime');
+      files = (await PostalMime.parse(raw)).attachments;
+    } catch {
+      this.logger.warn(
+        'Attachments of an SES message stored in S3 were not saved: install postal-mime to read them.',
+      );
+      return;
+    }
+    if (files.length === 0) return;
+    const storage = this.options.inbound?.ses?.attachmentStorage;
+    if (!storage || !this.attachments) {
+      this.logger.warn(
+        `Dropped ${files.length} attachment(s) of an SES message stored in S3: set inbound.ses.attachmentStorage to save them.`,
+      );
+      return;
+    }
+    try {
+      const { skipped } = await saveInboundAttachments(
+        this.attachments,
+        storage,
+        this.options,
+        receipt,
+        files,
+      );
+      if (skipped > 0)
+        this.logger.warn(
+          `Skipped ${skipped} attachment(s) of an SES message stored in S3: over maxFileSize or not in allowedFileTypes.`,
+        );
+    } catch (error) {
+      this.logger.warn(
+        `Could not save the attachments of an SES message stored in S3: ${(error as Error).message}`,
+      );
+    }
   }
 
   private async loadStoredMessage(body: unknown): Promise<Buffer | undefined> {
