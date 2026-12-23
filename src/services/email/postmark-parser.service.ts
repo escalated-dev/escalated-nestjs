@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { InboundEmailParser, ParsedInboundEmail } from './inbound-parser.interface';
+import type { InboundFile } from './inbound-attachments';
 import { fromOrderedHeaders } from './sender-authentication';
 
 interface PostmarkHeader {
@@ -10,6 +11,13 @@ interface PostmarkFromFull {
   Email?: string;
   Name?: string;
 }
+interface PostmarkAttachment {
+  Name?: string;
+  Content?: string;
+  ContentType?: string;
+  ContentLength?: number;
+  ContentID?: string;
+}
 interface PostmarkPayload {
   From?: string;
   FromName?: string;
@@ -19,6 +27,7 @@ interface PostmarkPayload {
   TextBody?: string;
   HtmlBody?: string;
   Headers?: PostmarkHeader[];
+  Attachments?: PostmarkAttachment[];
 }
 
 @Injectable()
@@ -57,6 +66,29 @@ export class PostmarkInboundParser implements InboundEmailParser {
       authentication: fromOrderedHeaders(
         headers.map((h) => ({ name: String(h?.Name ?? ''), value: String(h?.Value ?? '') })),
       ),
+      attachments: attachments(p.Attachments),
     };
   }
+}
+
+/**
+ * The files Postmark sends base64-encoded in `Attachments`. Inline images
+ * (those with a `ContentID`) are files too and are kept. An entry without
+ * content is left out.
+ */
+function attachments(list: unknown): InboundFile[] {
+  if (!Array.isArray(list)) return [];
+  const files: InboundFile[] = [];
+  for (const entry of list as PostmarkAttachment[]) {
+    if (!entry || typeof entry !== 'object' || typeof entry.Content !== 'string') continue;
+    files.push({
+      filename: typeof entry.Name === 'string' ? entry.Name : null,
+      mimeType:
+        typeof entry.ContentType === 'string' && entry.ContentType !== ''
+          ? entry.ContentType
+          : 'application/octet-stream',
+      content: Buffer.from(entry.Content, 'base64'),
+    });
+  }
+  return files;
 }

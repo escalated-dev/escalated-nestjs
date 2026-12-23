@@ -96,4 +96,41 @@ describe('PostmarkInboundParser', () => {
     expect(parsed.inReplyTo).toBe('<m1@mail>');
     expect(parsed.references).toEqual(['<r1@mail>']);
   });
+
+  it('decodes the files in Attachments, inline images included', () => {
+    const parsed = parser.parse({
+      From: 'a@b.com',
+      To: 'support@example.com',
+      Attachments: [
+        {
+          Name: 'report.pdf',
+          Content: Buffer.from('%PDF-1.4 data').toString('base64'),
+          ContentType: 'application/pdf',
+          ContentLength: 13,
+        },
+        {
+          Name: 'image001.png',
+          Content: Buffer.from('PNG bytes').toString('base64'),
+          ContentType: 'image/png',
+          ContentLength: 9,
+          ContentID: 'image001.png@01DA0000.00000000',
+        },
+        { Name: 'no-content.txt', ContentType: 'text/plain' },
+        'not an attachment',
+      ],
+    });
+
+    expect(parsed.attachments).toEqual([
+      {
+        filename: 'report.pdf',
+        mimeType: 'application/pdf',
+        content: Buffer.from('%PDF-1.4 data'),
+      },
+      { filename: 'image001.png', mimeType: 'image/png', content: Buffer.from('PNG bytes') },
+    ]);
+  });
+
+  it('has no attachments when the payload carries none', () => {
+    expect(parser.parse({ From: 'a@b.com' }).attachments).toEqual([]);
+  });
 });

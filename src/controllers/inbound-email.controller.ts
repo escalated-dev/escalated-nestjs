@@ -25,6 +25,7 @@ import {
   type DeliveredInbound,
   type InboundFile,
 } from '../services/email/inbound-attachments';
+import type { AttachmentStorage } from '../services/email/attachment-downloader.service';
 import { InboundWebhookSignatureGuard } from '../guards/inbound-webhook-signature.guard';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
 
@@ -70,6 +71,14 @@ export class InboundEmailController {
       (body ?? {}) as Record<string, unknown>,
     );
     if (raw && acceptsAttachments(receipt)) await this.saveStoredAttachments(raw, receipt);
+    if (!raw && provider !== 'ses' && parsed.attachments?.length && acceptsAttachments(receipt))
+      await this.saveAttachments(
+        parsed.attachments,
+        receipt,
+        this.options.inbound?.postmark?.attachmentStorage,
+        'a Postmark message',
+        'inbound.postmark.attachmentStorage',
+      );
     return { ok: receipt.outcome !== 'error', outcome: receipt.outcome };
   }
 
@@ -91,10 +100,30 @@ export class InboundEmailController {
       return;
     }
     if (files.length === 0) return;
-    const storage = this.options.inbound?.ses?.attachmentStorage;
+    await this.saveAttachments(
+      files,
+      receipt,
+      this.options.inbound?.ses?.attachmentStorage,
+      'an SES message stored in S3',
+      'inbound.ses.attachmentStorage',
+    );
+  }
+
+  /**
+   * Saves files a delivered message carried through the configured storage,
+   * under the upload rules. The message is already delivered, so a missing
+   * storage or a failure is logged and not retried.
+   */
+  private async saveAttachments(
+    files: InboundFile[],
+    receipt: DeliveredInbound,
+    storage: AttachmentStorage | undefined,
+    source: string,
+    option: string,
+  ): Promise<void> {
     if (!storage || !this.attachments) {
       this.logger.warn(
-        `Dropped ${files.length} attachment(s) of an SES message stored in S3: set inbound.ses.attachmentStorage to save them.`,
+        `Dropped ${files.length} attachment(s) of ${source}: set ${option} to save them.`,
       );
       return;
     }
@@ -108,12 +137,10 @@ export class InboundEmailController {
       );
       if (skipped > 0)
         this.logger.warn(
-          `Skipped ${skipped} attachment(s) of an SES message stored in S3: over maxFileSize or not in allowedFileTypes.`,
+          `Skipped ${skipped} attachment(s) of ${source}: over maxFileSize or not in allowedFileTypes.`,
         );
     } catch (error) {
-      this.logger.warn(
-        `Could not save the attachments of an SES message stored in S3: ${(error as Error).message}`,
-      );
+      this.logger.warn(`Could not save the attachments of ${source}: ${(error as Error).message}`);
     }
   }
 
