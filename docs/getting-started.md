@@ -302,6 +302,16 @@ How an inbound email is routed:
 
 `From` can still be forged for the requester's own address, so also have your inbound provider enforce SPF/DKIM/DMARC.
 
+**Postmark attachments.** Postmark sends each file, inline images included, base64-encoded in the webhook's `Attachments`. To keep them, set `inbound.postmark.attachmentStorage` to an `AttachmentStorage` (such as `LocalFileAttachmentStorage`) whose paths your attachment controller can serve. They are saved on the new ticket or reply under the upload rules IMAP uses: at most `maxFileSize` bytes each (default 10 MiB) and a type in `allowedFileTypes`. Skipped files, a missing storage and storage errors are logged; the message itself is still delivered, and a redelivered message saves nothing again. Postmark posts up to 35 MB of JSON, more than Express's default 100 KB body limit, so raise it, for example with `app.useBodyParser('json', { limit: '35mb' })` on a `NestExpressApplication`.
+
+```typescript
+inbound: {
+  // ...
+  provider: 'postmark',
+  postmark: { attachmentStorage: new LocalFileAttachmentStorage('/var/escalated/attachments') },
+},
+```
+
 #### Ticket notification email (`notifications`)
 
 A ticket's contact (a guest known by email) has always been sent a confirmation when their ticket is created and a copy of each agent reply. That does not change. Two switches add the rest of the ticket mail, mirroring escalated-laravel. Both are off by default, so an existing install sends nothing new until an admin or the host turns them on.

@@ -148,6 +148,147 @@ describe('InboundEmailController', () => {
     expect(response).toEqual({ ok: true, outcome: 'ignored' });
   });
 
+  describe('Postmark attachments', () => {
+    const pdf = Buffer.from('%PDF-1.4 small');
+    const payload = {
+      From: 'alice@x.com',
+      To: 'support@x.com',
+      Subject: 'hi',
+      TextBody: 'body',
+      Attachments: [
+        { Name: 'a.pdf', Content: pdf.toString('base64'), ContentType: 'application/pdf' },
+        {
+          Name: 'image001.png',
+          Content: Buffer.from('PNG').toString('base64'),
+          ContentType: 'image/png',
+          ContentID: 'image001.png@01DA0000.00000000',
+        },
+        {
+          Name: 'run.exe',
+          Content: Buffer.from('MZ').toString('base64'),
+          ContentType: 'application/x-msdownload',
+        },
+        {
+          Name: 'big.pdf',
+          Content: Buffer.alloc(2048, 1).toString('base64'),
+          ContentType: 'application/pdf',
+        },
+      ],
+    };
+
+    const postmarkController = async (postmark?: Record<string, unknown>) => {
+      const attachmentRepo = { save: jest.fn(async (x) => ({ id: 7, ...x })) };
+      const module: TestingModule = await Test.createTestingModule({
+        controllers: [InboundEmailController],
+        providers: [
+          { provide: InboundRouterService, useValue: router },
+          { provide: PostmarkInboundParser, useValue: new PostmarkInboundParser() },
+          { provide: MailgunInboundParser, useValue: { parse: jest.fn() } },
+          { provide: SESInboundParser, useValue: { parse: jest.fn() } },
+          { provide: getRepositoryToken(InboundEmail), useValue: inboundRepo },
+          { provide: getRepositoryToken(Attachment), useValue: attachmentRepo },
+          {
+            provide: ESCALATED_OPTIONS,
+            useValue: {
+              maxFileSize: 1024,
+              allowedFileTypes: ['application/pdf', 'image/*'],
+              inbound: {
+                provider: 'postmark',
+                replyDomain: 'x',
+                replySecret: 'y',
+                webhookSecret: 'z',
+                ...(postmark ? { postmark } : {}),
+              },
+            },
+          },
+        ],
+      }).compile();
+      return { controller: module.get(InboundEmailController), attachmentRepo };
+    };
+
+    it('saves the files of a new ticket under the upload rules, inline images included', async () => {
+      const storage = { name: 'test', put: jest.fn(async (name: string) => 'stored/' + name) };
+      const { controller, attachmentRepo } = await postmarkController({
+        attachmentStorage: storage,
+      });
+
+      expect(await controller.receive(payload)).toEqual({ ok: true, outcome: 'ticket_created' });
+
+      expect(storage.put).toHaveBeenCalledTimes(2);
+      expect(storage.put).toHaveBeenCalledWith(expect.any(String), pdf, 'application/pdf');
+      expect(storage.put).toHaveBeenCalledWith(expect.any(String), Buffer.from('PNG'), 'image/png');
+      expect(attachmentRepo.save).toHaveBeenCalledTimes(2);
+      expect(attachmentRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ticketId: 42,
+          fileName: 'a.pdf',
+          mimeType: 'application/pdf',
+          fileSize: pdf.length,
+        }),
+      );
+      expect(attachmentRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ ticketId: 42, fileName: 'image001.png', mimeType: 'image/png' }),
+      );
+    });
+
+    it('saves the files of a reply on that reply', async () => {
+      router.route.mockResolvedValue({
+        outcome: 'reply_added',
+        matchedTicketId: 42,
+        createdReplyId: 9,
+      });
+      const storage = { name: 'test', put: jest.fn(async () => 'stored/file') };
+      const { controller, attachmentRepo } = await postmarkController({
+        attachmentStorage: storage,
+      });
+
+      await controller.receive(payload);
+
+      expect(attachmentRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ ticketId: 42, replyId: 9, fileName: 'a.pdf' }),
+      );
+    });
+
+    it('saves nothing for a redelivered message', async () => {
+      (inboundRepo as any).findOne = jest.fn(async () => ({ id: 7, outcome: 'ticket_created' }));
+      const storage = { name: 'test', put: jest.fn(async () => 'stored/file') };
+      const { controller, attachmentRepo } = await postmarkController({
+        attachmentStorage: storage,
+      });
+
+      await controller.receive({
+        ...payload,
+        Headers: [{ Name: 'Message-ID', Value: '<retry-1@mail.example>' }],
+      });
+
+      expect(router.route).not.toHaveBeenCalled();
+      expect(storage.put).not.toHaveBeenCalled();
+      expect(attachmentRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('still delivers the message when no storage is configured', async () => {
+      const { controller, attachmentRepo } = await postmarkController();
+
+      expect(await controller.receive(payload)).toEqual({ ok: true, outcome: 'ticket_created' });
+      expect(attachmentRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('still delivers the message when the storage fails', async () => {
+      const storage = {
+        name: 'test',
+        put: jest.fn(async () => {
+          throw new Error('disk full');
+        }),
+      };
+      const { controller, attachmentRepo } = await postmarkController({
+        attachmentStorage: storage,
+      });
+
+      expect(await controller.receive(payload)).toEqual({ ok: true, outcome: 'ticket_created' });
+      expect(attachmentRepo.save).not.toHaveBeenCalled();
+    });
+  });
+
   it('picks the Mailgun parser when options.inbound.provider is mailgun', async () => {
     const mailgunParser = {
       parse: jest.fn().mockReturnValue({

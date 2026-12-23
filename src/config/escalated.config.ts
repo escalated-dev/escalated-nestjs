@@ -236,6 +236,17 @@ export interface EscalatedModuleOptions {
       attachmentStorage?: AttachmentStorage;
     };
     /**
+     * Postmark. `attachmentStorage` saves the files Postmark sends in the
+     * webhook's `Attachments` (inline images included) on the new ticket or
+     * reply, under the `maxFileSize` and `allowedFileTypes` rules, as IMAP
+     * does. Without it, the files are dropped and a warning is logged. The
+     * host's JSON body limit must allow the payload (Postmark sends up to
+     * 35 MB).
+     */
+    postmark?: {
+      attachmentStorage?: AttachmentStorage;
+    };
+    /**
      * Agent replies by email (docs/agent-email-replies.md): staff answer a
      * ticket notification from their own mailbox and the reply posts on the
      * ticket. Off by default. Each value can be changed on Admin > Settings;

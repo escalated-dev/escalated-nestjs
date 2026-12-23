@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Keep the attachments of SES mail stored in S3. With the new `inbound.ses.attachmentStorage` option and the optional `postal-mime` package, they are saved on the ticket or reply under the same `maxFileSize` and `allowedFileTypes` rules as IMAP mail. Without a storage, dropped attachments are logged.
+- Keep the attachments of Postmark mail. The files Postmark sends base64-encoded in the webhook's `Attachments`, inline images included, are saved on the new ticket or reply through the new `inbound.postmark.attachmentStorage` option, under the same `maxFileSize` and `allowedFileTypes` rules as IMAP mail. A redelivered message saves nothing again. Without a storage they are still dropped, now with a warning. Hosts must allow Postmark's payload size in their JSON body limit (docs/getting-started.md).
 - Staff API `POST /tickets/{reference}/macro` now answers `Macro "<name>" applied.` as staff API contract v1 says. An unknown macro, or one that is neither shared nor yours, is 404 instead of 422. A missing or non-integer `macro_id` is still 422.
 
 ### Documentation

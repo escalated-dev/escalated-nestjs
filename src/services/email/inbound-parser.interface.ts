@@ -1,3 +1,4 @@
+import type { InboundFile } from './inbound-attachments';
 import type { SenderAuthenticationResult } from './sender-authentication';
 
 /** One header of an inbound message, as the provider gave it. */
@@ -32,6 +33,12 @@ export interface ParsedInboundEmail {
    * which results are trusted.
    */
   authentication?: SenderAuthenticationResult | null;
+  /**
+   * Files the provider sent inside the webhook payload itself (Postmark's
+   * base64 `Attachments`, inline images included). Optional so parsers
+   * written before it existed keep compiling.
+   */
+  attachments?: InboundFile[];
 }
 
 /**
