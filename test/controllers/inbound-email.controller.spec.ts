@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, Logger } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { InboundEmailController } from '../../src/controllers/inbound-email.controller';
@@ -286,6 +286,221 @@ describe('InboundEmailController', () => {
 
       expect(await controller.receive(payload)).toEqual({ ok: true, outcome: 'ticket_created' });
       expect(attachmentRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('keeps the audit copy of the payload without the file contents', async () => {
+      const { controller } = await postmarkController();
+
+      await controller.receive(payload);
+
+      const stored =
+        inboundRepo.save.mock.calls[inboundRepo.save.mock.calls.length - 1][0].rawPayload;
+      expect(stored.Attachments).toEqual([
+        { Name: 'a.pdf', ContentType: 'application/pdf' },
+        {
+          Name: 'image001.png',
+          ContentType: 'image/png',
+          ContentID: 'image001.png@01DA0000.00000000',
+        },
+        { Name: 'run.exe', ContentType: 'application/x-msdownload' },
+        { Name: 'big.pdf', ContentType: 'application/pdf' },
+      ]);
+      expect(stored.Subject).toBe('hi');
+      expect(payload.Attachments[0].Content).toBe(pdf.toString('base64'));
+    });
+  });
+
+  describe('Mailgun attachments', () => {
+    const pdf = Buffer.from('%PDF-1.4 small');
+    const fields = {
+      sender: 'alice@x.com',
+      from: 'Alice <alice@x.com>',
+      recipient: 'support@x.com',
+      subject: 'hi',
+      'body-plain': 'body',
+      'attachment-count': '3',
+    };
+    const files = [
+      {
+        fieldname: 'attachment-2',
+        originalname: 'logo.png',
+        mimetype: 'image/png',
+        buffer: Buffer.from('PNG'),
+      },
+      {
+        fieldname: 'attachment-1',
+        originalname: 'a.pdf',
+        mimetype: 'application/pdf',
+        buffer: pdf,
+      },
+      {
+        fieldname: 'attachment-3',
+        originalname: 'big.pdf',
+        mimetype: 'application/pdf',
+        buffer: Buffer.alloc(2048, 1),
+      },
+    ];
+
+    const mailgunController = async (mailgun?: Record<string, unknown>) => {
+      const attachmentRepo = { save: jest.fn(async (x) => ({ id: 7, ...x })) };
+      const module: TestingModule = await Test.createTestingModule({
+        controllers: [InboundEmailController],
+        providers: [
+          { provide: InboundRouterService, useValue: router },
+          { provide: PostmarkInboundParser, useValue: parser },
+          { provide: MailgunInboundParser, useValue: new MailgunInboundParser() },
+          { provide: SESInboundParser, useValue: { parse: jest.fn() } },
+          { provide: getRepositoryToken(InboundEmail), useValue: inboundRepo },
+          { provide: getRepositoryToken(Attachment), useValue: attachmentRepo },
+          {
+            provide: ESCALATED_OPTIONS,
+            useValue: {
+              maxFileSize: 1024,
+              allowedFileTypes: ['application/pdf', 'image/*'],
+              inbound: {
+                provider: 'mailgun',
+                replyDomain: 'x',
+                replySecret: 'y',
+                webhookSecret: 'z',
+                ...(mailgun ? { mailgun } : {}),
+              },
+            },
+          },
+        ],
+      }).compile();
+      return { controller: module.get(InboundEmailController), attachmentRepo };
+    };
+
+    it('saves the posted files of a new ticket in order under the upload rules', async () => {
+      const storage = { name: 'test', put: jest.fn(async (name: string) => 'stored/' + name) };
+      const { controller, attachmentRepo } = await mailgunController({
+        attachmentStorage: storage,
+      });
+
+      expect(await controller.receive(fields, files)).toEqual({
+        ok: true,
+        outcome: 'ticket_created',
+      });
+
+      expect(storage.put).toHaveBeenCalledTimes(2);
+      expect(attachmentRepo.save.mock.calls.map(([row]) => row.fileName)).toEqual([
+        'a.pdf',
+        'logo.png',
+      ]);
+      expect(attachmentRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ticketId: 42,
+          fileName: 'a.pdf',
+          mimeType: 'application/pdf',
+          fileSize: pdf.length,
+        }),
+      );
+    });
+
+    it('cleans the file name', async () => {
+      const storage = { name: 'test', put: jest.fn(async () => 'stored/file') };
+      const { controller, attachmentRepo } = await mailgunController({
+        attachmentStorage: storage,
+      });
+
+      await controller.receive(fields, [{ ...files[1], originalname: '../../etc/pa<ss>.pdf' }]);
+
+      expect(attachmentRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ fileName: '.._.._etc_pa_ss_.pdf' }),
+      );
+    });
+
+    it('saves the files of a reply on that reply', async () => {
+      router.route.mockResolvedValue({
+        outcome: 'reply_added',
+        matchedTicketId: 42,
+        createdReplyId: 9,
+      });
+      const storage = { name: 'test', put: jest.fn(async () => 'stored/file') };
+      const { controller, attachmentRepo } = await mailgunController({
+        attachmentStorage: storage,
+      });
+
+      await controller.receive(fields, files);
+
+      expect(attachmentRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ ticketId: 42, replyId: 9, fileName: 'a.pdf' }),
+      );
+    });
+
+    it('saves nothing for a redelivered message', async () => {
+      (inboundRepo as any).findOne = jest.fn(async () => ({ id: 7, outcome: 'ticket_created' }));
+      const storage = { name: 'test', put: jest.fn(async () => 'stored/file') };
+      const { controller, attachmentRepo } = await mailgunController({
+        attachmentStorage: storage,
+      });
+
+      await controller.receive({ ...fields, 'Message-Id': '<retry-1@mail.example>' }, files);
+
+      expect(router.route).not.toHaveBeenCalled();
+      expect(storage.put).not.toHaveBeenCalled();
+      expect(attachmentRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('still delivers the message when no storage is configured', async () => {
+      const { controller, attachmentRepo } = await mailgunController();
+
+      expect(await controller.receive(fields, files)).toEqual({
+        ok: true,
+        outcome: 'ticket_created',
+      });
+      expect(attachmentRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('still delivers the message when the storage fails', async () => {
+      const storage = {
+        name: 'test',
+        put: jest.fn(async () => {
+          throw new Error('disk full');
+        }),
+      };
+      const { controller, attachmentRepo } = await mailgunController({
+        attachmentStorage: storage,
+      });
+
+      expect(await controller.receive(fields, files)).toEqual({
+        ok: true,
+        outcome: 'ticket_created',
+      });
+      expect(attachmentRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('does not fetch the attachments of a stored message, which need a Mailgun API key', async () => {
+      const storage = { name: 'test', put: jest.fn(async () => 'stored/file') };
+      const { controller, attachmentRepo } = await mailgunController({
+        attachmentStorage: storage,
+      });
+      const get = jest.spyOn(globalThis, 'fetch');
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      try {
+        const stored = {
+          ...fields,
+          'message-url': 'https://storage.eu.mailgun.net/v3/domains/x/messages/abc',
+          attachments: JSON.stringify([
+            {
+              url: 'https://storage.eu.mailgun.net/v3/domains/x/messages/abc/attachments/0',
+              'content-type': 'application/pdf',
+              name: 'a.pdf',
+              size: 14,
+            },
+          ]),
+        };
+
+        expect(await controller.receive(stored)).toEqual({ ok: true, outcome: 'ticket_created' });
+
+        expect(get).not.toHaveBeenCalled();
+        expect(storage.put).not.toHaveBeenCalled();
+        expect(attachmentRepo.save).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('1 attachment(s)'));
+      } finally {
+        get.mockRestore();
+        warn.mockRestore();
+      }
     });
   });
 

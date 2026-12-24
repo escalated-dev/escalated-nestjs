@@ -34,8 +34,9 @@ export interface ParsedInboundEmail {
    */
   authentication?: SenderAuthenticationResult | null;
   /**
-   * Files the provider sent inside the webhook payload itself (Postmark's
-   * base64 `Attachments`, inline images included). Optional so parsers
+   * Files the provider sent with the webhook request itself (Postmark's
+   * base64 `Attachments`, Mailgun's multipart `attachment-N` files), inline
+   * images included. Optional so parsers
    * written before it existed keep compiling.
    */
   attachments?: InboundFile[];

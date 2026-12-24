@@ -4701,7 +4701,9 @@
         "guards": [
           "InboundWebhookSignatureGuard"
         ],
-        "interceptors": []
+        "interceptors": [
+          "InboundMultipartInterceptor"
+        ]
       },
       {
         "controller": "NewsletterEspWebhookController",
@@ -9269,7 +9271,9 @@
         "guards": [
           "InboundWebhookSignatureGuard"
         ],
-        "interceptors": []
+        "interceptors": [
+          "InboundMultipartInterceptor"
+        ]
       },
       {
         "controller": "PluginHttpController",

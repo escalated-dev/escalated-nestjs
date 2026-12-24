@@ -1,19 +1,30 @@
 import { readStoredSes } from '../services/email/ses-storage';
 import {
   Body,
+  CallHandler,
   Controller,
+  ExecutionContext,
   ForbiddenException,
   Inject,
+  Injectable,
   Logger,
   Optional,
   Post,
+  UploadedFiles,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { AnyFilesInterceptor } from '@nestjs/platform-express';
 import { InjectRepository } from '@nestjs/typeorm';
+import type { Observable } from 'rxjs';
 import { Repository } from 'typeorm';
 import { InboundRouterService } from '../services/email/inbound-router.service';
 import { PostmarkInboundParser } from '../services/email/postmark-parser.service';
-import { MailgunInboundParser } from '../services/email/mailgun-parser.service';
+import {
+  MailgunInboundParser,
+  mailgunStoredAttachmentCount,
+  type MailgunPostedFile,
+} from '../services/email/mailgun-parser.service';
 import { SESInboundParser } from '../services/email/ses-parser.service';
 import { SnsSignatureVerifier } from '../services/email/sns-signature';
 import type { InboundEmailParser } from '../services/email/inbound-parser.interface';
@@ -30,6 +41,35 @@ import { InboundWebhookSignatureGuard } from '../guards/inbound-webhook-signatur
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
 
 import { deliverInbound } from '../services/email/deliver-inbound';
+
+/**
+ * Mailgun's largest message is 25 MB, so no field or file of its post is
+ * larger. Above busboy's 1 MB default for a field, which a long HTML body
+ * passes.
+ */
+export const INBOUND_MULTIPART_PART_BYTES = 25 * 1024 * 1024;
+
+/**
+ * Reads a multipart/form-data post (Mailgun's, with its `attachment-N`
+ * files) into memory. It runs after the guard, so a post without the shared
+ * secret is refused before its body is read. JSON and urlencoded posts pass
+ * through untouched, as does a body the host's own multipart parser has
+ * already read.
+ */
+@Injectable()
+export class InboundMultipartInterceptor extends AnyFilesInterceptor({
+  limits: {
+    fieldSize: INBOUND_MULTIPART_PART_BYTES,
+    fileSize: INBOUND_MULTIPART_PART_BYTES,
+  },
+  defParamCharset: 'utf8',
+}) {
+  override async intercept(context: ExecutionContext, next: CallHandler): Promise<Observable<any>> {
+    const req = context.switchToHttp().getRequest<{ readableEnded?: boolean; files?: unknown }>();
+    if (req.files !== undefined || req.readableEnded) return next.handle();
+    return super.intercept(context, next);
+  }
+}
 
 @Controller('escalated/webhook/email')
 @UseGuards(InboundWebhookSignatureGuard)
@@ -55,30 +95,49 @@ export class InboundEmailController {
   private readonly sns: SnsSignatureVerifier;
 
   @Post('inbound')
-  async receive(@Body() body: unknown): Promise<{ ok: boolean; outcome: string }> {
+  @UseInterceptors(InboundMultipartInterceptor)
+  async receive(
+    @Body() body: unknown,
+    @UploadedFiles() files?: MailgunPostedFile[],
+  ): Promise<{ ok: boolean; outcome: string }> {
     const provider = this.options.inbound?.provider ?? 'postmark';
     if (provider === 'ses') body = await this.verifiedSnsEnvelope(body);
     const parser = this.pickParser(provider);
     // Only the signed envelope is persisted, never a second copy of the stored MIME.
     const raw = provider === 'ses' ? await this.loadStoredMessage(body) : undefined;
-    const parsed = raw ? this.sesParser.parse(body, raw) : parser.parse(body);
+    const parsed = raw
+      ? this.sesParser.parse(body, raw)
+      : provider === 'mailgun'
+        ? this.mailgunParser.parse(body, files)
+        : parser.parse(body);
 
     const receipt = await deliverInbound(
       this.inboundRepo,
       this.router,
       provider,
       parsed,
-      (body ?? {}) as Record<string, unknown>,
+      auditCopy(body),
     );
     if (raw && acceptsAttachments(receipt)) await this.saveStoredAttachments(raw, receipt);
-    if (!raw && provider !== 'ses' && parsed.attachments?.length && acceptsAttachments(receipt))
+    if (!raw && provider !== 'ses' && parsed.attachments?.length && acceptsAttachments(receipt)) {
+      const mailgun = provider === 'mailgun';
       await this.saveAttachments(
         parsed.attachments,
         receipt,
-        this.options.inbound?.postmark?.attachmentStorage,
-        'a Postmark message',
-        'inbound.postmark.attachmentStorage',
+        mailgun
+          ? this.options.inbound?.mailgun?.attachmentStorage
+          : this.options.inbound?.postmark?.attachmentStorage,
+        mailgun ? 'a Mailgun message' : 'a Postmark message',
+        mailgun ? 'inbound.mailgun.attachmentStorage' : 'inbound.postmark.attachmentStorage',
       );
+    }
+    if (provider === 'mailgun' && !parsed.attachments?.length && acceptsAttachments(receipt)) {
+      const stored = mailgunStoredAttachmentCount(body);
+      if (stored > 0)
+        this.logger.warn(
+          `Dropped ${stored} attachment(s) of a stored Mailgun message: Mailgun serves them only with the account's API key, which this package does not hold. Forward the route to the webhook to receive the files.`,
+        );
+    }
     return { ok: receipt.outcome !== 'error', outcome: receipt.outcome };
   }
 
@@ -205,4 +264,31 @@ export class InboundEmailController {
         return this.postmarkParser;
     }
   }
+}
+
+/**
+ * The payload as it is kept on the inbound email record, an audit copy that
+ * nothing reads back. File contents sent inline (Postmark's `Attachments`,
+ * the `attachments` of a Mailgun JSON post) are left out of it; names,
+ * types, sizes and content IDs stay. Files that matter are saved through the
+ * attachment storage.
+ */
+function auditCopy(body: unknown): Record<string, unknown> {
+  const payload = (body ?? {}) as Record<string, unknown>;
+  if (typeof payload !== 'object') return payload;
+  let copy: Record<string, unknown> | undefined;
+  for (const [key, field] of [
+    ['Attachments', 'Content'],
+    ['attachments', 'content'],
+  ] as const) {
+    const list = payload[key];
+    if (!Array.isArray(list)) continue;
+    copy ??= { ...payload };
+    copy[key] = list.map((entry) => {
+      if (!entry || typeof entry !== 'object' || !(field in entry)) return entry;
+      const { [field]: _content, ...rest } = entry as Record<string, unknown>;
+      return rest;
+    });
+  }
+  return copy ?? payload;
 }
