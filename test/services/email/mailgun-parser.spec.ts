@@ -111,6 +111,66 @@ describe('MailgunInboundParser', () => {
     expect(parsed.references).toEqual([]);
   });
 
+  describe('attachments', () => {
+    const file = (fieldname: string, originalname: string, mimetype = 'application/pdf') => ({
+      fieldname,
+      originalname,
+      mimetype,
+      buffer: Buffer.from(originalname),
+      size: originalname.length,
+    });
+
+    it('reads the attachment-N files in number order, attachment-10 after attachment-9', () => {
+      const names = Array.from({ length: 11 }, (_, i) => `f${i + 1}.pdf`);
+      const files = names.map((name, i) => file(`attachment-${i + 1}`, name)).reverse();
+
+      const parsed = parser.parse({ sender: 'alice@example.com', 'attachment-count': '11' }, files);
+
+      expect(parsed.attachments?.map((a) => a.filename)).toEqual(names);
+      expect(parsed.attachments?.[9]).toEqual({
+        filename: 'f10.pdf',
+        mimeType: 'application/pdf',
+        content: Buffer.from('f10.pdf'),
+      });
+    });
+
+    it('keeps inline images and ignores files under other field names', () => {
+      const parsed = parser.parse({ sender: 'alice@example.com' }, [
+        file('attachment-1', 'logo.png', 'image/png'),
+        file('upload', 'stray.pdf'),
+        file('attachment-x', 'odd.pdf'),
+      ]);
+
+      expect(parsed.attachments).toEqual([
+        { filename: 'logo.png', mimeType: 'image/png', content: Buffer.from('logo.png') },
+      ]);
+    });
+
+    it('falls back to application/octet-stream without a type', () => {
+      const parsed = parser.parse({}, [{ ...file('attachment-1', 'blob'), mimetype: '' }]);
+
+      expect(parsed.attachments?.[0].mimeType).toBe('application/octet-stream');
+    });
+
+    it('decodes the base64 attachments of a JSON post and skips URL-only entries', () => {
+      const parsed = parser.parse({
+        sender: 'alice@example.com',
+        attachments: [
+          { filename: 'a.pdf', 'content-type': 'application/pdf', content: 'JVBERg==' },
+          { name: 'stored.pdf', url: 'https://storage.mailgun.net/v3/x/attachments/0' },
+        ],
+      });
+
+      expect(parsed.attachments).toEqual([
+        { filename: 'a.pdf', mimeType: 'application/pdf', content: Buffer.from('%PDF') },
+      ]);
+    });
+
+    it('has no attachments without files', () => {
+      expect(parser.parse({ sender: 'alice@example.com' }).attachments).toEqual([]);
+    });
+  });
+
   it('normalizes null payload to empty defaults', () => {
     const parsed = parser.parse(null);
 
