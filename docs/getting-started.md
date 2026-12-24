@@ -312,6 +312,20 @@ inbound: {
 },
 ```
 
+**Mailgun attachments.** A Mailgun route that forwards to the webhook posts a message with files as `multipart/form-data`, each file (inline images included) as `attachment-1`, `attachment-2` and so on; a route whose URL ends in `json` sends them base64-encoded in `attachments` instead. To keep them, set `inbound.mailgun.attachmentStorage`. They are saved in attachment order, under the same rules and with the same logging as Postmark's, and a redelivered message saves nothing again. The webhook reads the multipart body itself, after checking the shared secret, so the host needs no multipart parser; it accepts fields and files of up to 25 MB, the largest message Mailgun takes, and needs `@nestjs/platform-express`. A message without files arrives form-encoded, so raise Express's 100 KB urlencoded limit for long messages, for example with `app.useBodyParser('urlencoded', { limit: '25mb', extended: true })`, and the JSON limit as well if the route uses a `json` URL.
+
+A route that stores the message (`store(notify=...)`) instead lists its files only by URL, and Mailgun serves those only with the account's API key. This package holds no Mailgun API key, so it does not fetch them: the message is delivered without its files and a warning is logged. Use `forward()` to the webhook to receive files, or fetch them yourself with `AttachmentDownloader` and `basicAuth: { username: 'api', password: <your API key> }`.
+
+```typescript
+inbound: {
+  // ...
+  provider: 'mailgun',
+  mailgun: { attachmentStorage: new LocalFileAttachmentStorage('/var/escalated/attachments') },
+},
+```
+
+The inbound email record keeps the webhook payload as an audit copy. File contents sent inline (Postmark's `Attachments`, the `attachments` of a Mailgun JSON post) are left out of that copy; their names, types and content IDs stay.
+
 #### Ticket notification email (`notifications`)
 
 A ticket's contact (a guest known by email) has always been sent a confirmation when their ticket is created and a copy of each agent reply. That does not change. Two switches add the rest of the ticket mail, mirroring escalated-laravel. Both are off by default, so an existing install sends nothing new until an admin or the host turns them on.

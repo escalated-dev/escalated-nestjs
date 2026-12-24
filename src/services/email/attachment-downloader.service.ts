@@ -83,8 +83,11 @@ export interface AttachmentDownloadResult {
 
 /**
  * Descriptor for a provider-hosted attachment the host app should
- * fetch out-of-band. Surfaced by the inbound pipeline (Mailgun
- * hosts its larger files behind a URL instead of inlining).
+ * fetch out-of-band, such as a file of a message Mailgun stored, which
+ * it lists by URL. The inbound webhook does not build these: it saves
+ * the files a provider sends with the message itself (see
+ * `inbound.mailgun.attachmentStorage`) and holds no Mailgun API key to
+ * fetch stored ones.
  */
 export interface PendingAttachment {
   name: string;

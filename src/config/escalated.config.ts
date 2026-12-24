@@ -247,6 +247,18 @@ export interface EscalatedModuleOptions {
       attachmentStorage?: AttachmentStorage;
     };
     /**
+     * Mailgun. `attachmentStorage` saves the files a route forwards to the
+     * webhook (the multipart `attachment-1..N`, inline images included, or
+     * the base64 `attachments` of a JSON post) on the new ticket or reply,
+     * under the `maxFileSize` and `allowedFileTypes` rules, as IMAP does.
+     * Without it, the files are dropped and a warning is logged. The webhook
+     * reads the multipart body itself; a stored message's files, listed only
+     * by URL, are not fetched (Mailgun serves them only with an API key).
+     */
+    mailgun?: {
+      attachmentStorage?: AttachmentStorage;
+    };
+    /**
      * Agent replies by email (docs/agent-email-replies.md): staff answer a
      * ticket notification from their own mailbox and the reply posts on the
      * ticket. Off by default. Each value can be changed on Admin > Settings;
