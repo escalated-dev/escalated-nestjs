@@ -75,7 +75,7 @@
     "handlebars": "^4.7.10",
     "jsonwebtoken": "^9.0.3",
     "lodash": "^4.18.1",
-    "markdown-it": "^15.0.3",
+    "markdown-it": "^15.2.0",
     "nestjs-i18n": "^10.8.5",
     "nodemailer": "^10.6.7",
     "otpauth": "^9.6.0",
