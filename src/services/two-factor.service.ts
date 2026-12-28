@@ -1,14 +1,13 @@
 import {
   BadRequestException,
   ConflictException,
-  HttpException,
   Inject,
   Injectable,
   Logger,
   Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, IsNull, LessThan, Not, Or, Repository } from 'typeorm';
+import { IsNull, LessThan, Not, Or, Repository } from 'typeorm';
 import { randomBytes, timingSafeEqual } from 'crypto';
 import { Secret, TOTP } from 'otpauth';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
@@ -22,17 +21,6 @@ import { SettingsService } from './settings.service';
 /** TOTP as RFC 6238 and escalated-laravel: SHA-1, 6 digits, 30-second steps. */
 const PERIOD = 30;
 const DIGITS = 6;
-/** TypeORM's SQLite drivers, which have no row locks. */
-const SQLITE = [
-  'sqlite',
-  'better-sqlite3',
-  'sqljs',
-  'cordova',
-  'nativescript',
-  'react-native',
-  'expo',
-  'capacitor',
-];
 /** Steps of clock drift accepted either side of now. */
 export const TWO_FACTOR_WINDOW = 1;
 
@@ -120,22 +108,43 @@ export class TwoFactorService {
     return delta === null ? null : Math.floor(now / 1000 / PERIOD) + delta;
   }
 
+  /** The time step of a code an enrolment accepts now, or null. A step works once. */
+  acceptedStep(enrolment: TwoFactor, code: string): number | null {
+    const step = this.codeStep(this.open(enrolment.secret), code);
+    if (step === null) return null;
+    if (enrolment.lastUsedStep !== null && enrolment.lastUsedStep !== undefined) {
+      if (step <= Number(enrolment.lastUsedStep)) return null;
+    }
+    return step;
+  }
+
+  /** The recovery codes left once `code` is used, or null when it matches none. */
+  recoveryCodesWithout(enrolment: TwoFactor, code: string): string[] | null {
+    const given = Buffer.from(
+      String(code ?? '')
+        .trim()
+        .toUpperCase(),
+    );
+    if (!given.length) return null;
+    const codes = this.recoveryCodes(enrolment);
+    const index = codes.findIndex((candidate) => {
+      const expected = Buffer.from(candidate.toUpperCase());
+      return expected.length === given.length && timingSafeEqual(expected, given);
+    });
+    if (index < 0) return null;
+    codes.splice(index, 1);
+    return codes;
+  }
+
   /**
    * Checks a code for an enrolment and records its time step, refusing a step
    * at or before the last one accepted, so a code works once.
    */
-  async verifyAndConsume(
-    enrolment: TwoFactor,
-    code: string,
-    enrolments: Repository<TwoFactor> = this.enrolments,
-  ): Promise<boolean> {
-    const step = this.codeStep(this.open(enrolment.secret), code);
+  async verifyAndConsume(enrolment: TwoFactor, code: string): Promise<boolean> {
+    const step = this.acceptedStep(enrolment, code);
     if (step === null) return false;
-    if (enrolment.lastUsedStep !== null && enrolment.lastUsedStep !== undefined) {
-      if (step <= Number(enrolment.lastUsedStep)) return false;
-    }
     // Only advance from the step read, so two requests with one code cannot both pass.
-    const result = await enrolments.update(
+    const result = await this.enrolments.update(
       { id: enrolment.id, lastUsedStep: Or(IsNull(), LessThan(step)) },
       { lastUsedStep: step },
     );
@@ -145,27 +154,12 @@ export class TwoFactorService {
   }
 
   /** Uses a recovery code: true, and it is removed, when it matches one. */
-  async useRecoveryCode(
-    enrolment: TwoFactor,
-    code: string,
-    enrolments: Repository<TwoFactor> = this.enrolments,
-  ): Promise<boolean> {
-    const given = Buffer.from(
-      String(code ?? '')
-        .trim()
-        .toUpperCase(),
-    );
-    if (!given.length) return false;
-    const codes = this.recoveryCodes(enrolment);
-    const index = codes.findIndex((candidate) => {
-      const expected = Buffer.from(candidate.toUpperCase());
-      return expected.length === given.length && timingSafeEqual(expected, given);
-    });
-    if (index < 0) return false;
-    codes.splice(index, 1);
+  async useRecoveryCode(enrolment: TwoFactor, code: string): Promise<boolean> {
+    const codes = this.recoveryCodesWithout(enrolment, code);
+    if (!codes) return false;
     const recoveryCodes = this.seal(JSON.stringify(codes));
     // Only replace the codes read, so two requests with one code cannot both pass.
-    const result = await enrolments.update(
+    const result = await this.enrolments.update(
       { id: enrolment.id, recoveryCodes: enrolment.recoveryCodes! },
       { recoveryCodes },
     );
@@ -235,67 +229,55 @@ export class TwoFactorService {
   async confirm(userId: UserId, code: string): Promise<{ recovery_codes: string[] } | null> {
     const pending = await this.pendingFor(userId);
     if (!pending || !(await this.verifyAndConsume(pending, code))) return null;
-    await this.enrolments.update(pending.id, { confirmedAt: new Date() });
+    // Another setup may have replaced it since.
+    const result = await this.enrolments.update(
+      { id: pending.id, confirmedAt: IsNull() },
+      { confirmedAt: new Date() },
+    );
+    if (result.affected !== 1) return null;
     return { recovery_codes: this.recoveryCodes(pending) };
   }
 
   /**
-   * Removes the signed-in user's own enrolment. For a confirmed one `check` must
-   * first use up a code, or refuse with an HTTP exception. Both happen in one
-   * transaction, so a code is not used up when the removal fails.
+   * Removes the signed-in user's own enrolment. For a confirmed one `verify` must
+   * accept a code, by throwing unless `acceptedStep` or `recoveryCodesWithout`
+   * does. The code is not recorded: the enrolment is deleted only as it was read,
+   * so a code used meanwhile, or a setup confirmed meanwhile, is checked again.
    */
   async disableOwn(
     userId: UserId,
-    check: (enrolment: TwoFactor, enrolments: Repository<TwoFactor>) => Promise<void>,
+    verify: (enrolment: TwoFactor) => void | Promise<void>,
   ): Promise<void> {
     // Moves an enrolment still on the agent profile here, so it needs a code too.
     await this.confirmedFor(userId);
-    const refusal = await this.enrolments.manager.transaction(async (manager) => {
-      const enrolments = manager.getRepository(TwoFactor);
-      // Locked: an unfinished setup may be confirmed at this moment.
-      const lock = SQLITE.includes(manager.connection.options.type)
-        ? {}
-        : { lock: { mode: 'pessimistic_write' as const } };
-      let enrolment = await enrolments.findOne({ where: { userId }, ...lock });
-      if (enrolment && !enrolment.confirmedAt) {
-        const removed = await enrolments.delete({ id: enrolment.id, confirmedAt: IsNull() });
-        // Not removed: without a lock it was confirmed after it was read, and needs a code.
-        enrolment = removed.affected
-          ? null
-          : await enrolments.findOne({ where: { userId }, ...lock });
-      }
-      if (enrolment) {
-        try {
-          await check(enrolment, enrolments);
-        } catch (error) {
-          // A refusal changed nothing. Rolling back would undo what other requests
-          // wrote meanwhile on SQLite's one connection.
-          if (error instanceof HttpException) return error;
-          throw error;
-        }
-        const removed = await enrolments.delete(enrolment.id);
-        if (removed.affected !== 1) {
-          throw new ConflictException('Two-factor authentication has changed. Please try again.');
-        }
-      }
-      await this.clearProfile(userId, manager);
-      return null;
-    });
-    if (refusal) throw refusal;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const enrolment = await this.enrolments.findOne({ where: { userId } });
+      if (enrolment?.confirmedAt) await verify(enrolment);
+      // First, so what is left there can never bring a removed enrolment back.
+      await this.clearProfile(userId);
+      if (!enrolment) return;
+      const removed = await this.enrolments.delete({
+        id: enrolment.id,
+        confirmedAt: enrolment.confirmedAt ? Not(IsNull()) : IsNull(),
+        lastUsedStep: enrolment.lastUsedStep ?? IsNull(),
+        recoveryCodes: enrolment.recoveryCodes ?? IsNull(),
+      });
+      if (removed.affected === 1) return;
+    }
+    throw new ConflictException('Two-factor authentication has changed. Please try again.');
   }
 
   /** Removes a user's enrolment without a code (a reset for a lost device). */
   async disable(userId: UserId): Promise<void> {
     await this.enrolments.delete({ userId });
-    await this.clearProfile(userId, this.profiles.manager);
+    await this.clearProfile(userId);
   }
 
   /** Clears what earlier versions kept on the agent profile. */
-  private async clearProfile(userId: UserId, manager: EntityManager): Promise<void> {
-    const profiles = manager.getRepository(AgentProfile);
-    const profile = await profiles.findOne({ where: { userId } });
+  private async clearProfile(userId: UserId): Promise<void> {
+    const profile = await this.profiles.findOne({ where: { userId } });
     if (profile?.twoFactorSecret || profile?.twoFactorEnabled) {
-      await profiles.update(profile.id, {
+      await this.profiles.update(profile.id, {
         twoFactorEnabled: false,
         twoFactorSecret: null as any,
         twoFactorRecoveryCodes: null as any,

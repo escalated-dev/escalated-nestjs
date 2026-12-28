@@ -338,6 +338,26 @@ describe('two-factor switched on', () => {
     );
   });
 
+  it('does not report a setup confirmed that a newer one has replaced', async () => {
+    const user = staff(w);
+    const setup = await w.service.setup(user.user, 'user@example.com');
+    const once = code(new URL(setup.qr_uri).searchParams.get('secret')!);
+    const verify = w.service.verifyAndConsume.bind(w.service);
+    const spy = jest
+      .spyOn(w.service, 'verifyAndConsume')
+      .mockImplementationOnce(async (...args) => {
+        const passed = await verify(...args);
+        await w.service.setup(user.user, 'user@example.com');
+        return passed;
+      });
+    try {
+      expect(await w.service.confirm(user.user, once)).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await w.service.pendingFor(user.user)).not.toBeNull();
+  });
+
   it('throttles the verify route', async () => {
     const user = staff(w);
     await enrol(w, user.user);
@@ -528,13 +548,101 @@ describe('two-factor switched on', () => {
       expect(await enrolmentOf(user)).toBeNull();
     });
 
-    it('does not report success when the enrolment is not there to remove', async () => {
+    /** Resolves once `count` callers wait for it, so that they really overlap. */
+    function meeting(count: number) {
+      let open: () => void;
+      const all = new Promise<void>((resolve) => (open = resolve));
+      return () => {
+        count -= 1;
+        if (count <= 0) open();
+        return all;
+      };
+    }
+
+    const accept = (recovery: string) => (enrolment: TwoFactor) => {
+      if (!w.service.recoveryCodesWithout(enrolment, recovery)) throw new Error('refused');
+    };
+
+    it('lets two overlapping requests with one code both end switched off', async () => {
+      const { user, recovery } = await passed();
+      const meet = meeting(2);
+      await Promise.all(
+        [1, 2].map(() =>
+          w.service.disableOwn(user.user, async (enrolment) => {
+            accept(recovery[0])(enrolment);
+            await meet();
+          }),
+        ),
+      );
+      expect(await enrolmentOf(user)).toBeNull();
+
+      const other = await passed();
+      const statuses = await Promise.all(
+        [1, 2].map(
+          async () =>
+            (await other.user.request(DISABLE, { body: { code: code(other.secret) }, json: true }))
+              .status,
+        ),
+      );
+      expect(statuses).toEqual([200, 200]);
+      expect(await enrolmentOf(other.user)).toBeNull();
+    });
+
+    it('refuses a code that a sign-in uses at the same moment', async () => {
+      const { user, secret, recovery } = await passed();
+      const copy = async () => (await enrolmentOf(user))!;
+      const uses = [
+        {
+          signIn: async () => w.service.useRecoveryCode(await copy(), recovery[0]),
+          check: accept(recovery[0]),
+        },
+        {
+          signIn: async () => w.service.verifyAndConsume(await copy(), code(secret)),
+          check: (enrolment: TwoFactor) => {
+            if (w.service.acceptedStep(enrolment, code(secret)) === null)
+              throw new Error('refused');
+          },
+        },
+      ];
+      for (const { signIn, check } of uses) {
+        let first = true;
+        await expect(
+          w.service.disableOwn(user.user, async (enrolment) => {
+            check(enrolment);
+            if (first) expect(await signIn()).toBe(true);
+            first = false;
+          }),
+        ).rejects.toThrow('refused');
+        expect(await enrolmentOf(user)).not.toBeNull();
+      }
+    });
+
+    it('leaves what other requests wrote meanwhile alone when it is refused or fails', async () => {
       const { user } = await passed();
+      const other = await passed();
       await expect(
-        w.service.disableOwn(user.user, async (enrolment, enrolments) => {
-          await enrolments.delete(enrolment.id);
+        w.service.disableOwn(user.user, async () => {
+          const enrolment = (await enrolmentOf(other.user))!;
+          expect(await w.service.useRecoveryCode(enrolment, other.recovery[0])).toBe(true);
+          throw new Error('stopped');
+        }),
+      ).rejects.toThrow('stopped');
+      const enrolment = (await enrolmentOf(other.user))!;
+      expect(w.service.recoveryCodes(enrolment)).toEqual(other.recovery.slice(1, 7));
+      expect(await enrolmentOf(user)).not.toBeNull();
+    });
+
+    it('does not report success while the enrolment keeps changing', async () => {
+      const { user, recovery } = await passed();
+      let next = 0;
+      await expect(
+        w.service.disableOwn(user.user, async () => {
+          const enrolment = (await enrolmentOf(user))!;
+          expect(await w.service.useRecoveryCode(enrolment, recovery[next])).toBe(true);
+          next += 1;
         }),
       ).rejects.toThrow('has changed');
+      expect(await enrolmentOf(user)).not.toBeNull();
     });
 
     it('removes an unfinished setup without a code', async () => {

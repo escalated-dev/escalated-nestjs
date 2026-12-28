@@ -16,7 +16,6 @@ import {
   InjectThrottlerStorage,
   type ThrottlerStorage,
 } from '@nestjs/throttler';
-import type { Repository } from 'typeorm';
 import { AccessControlService } from '../access/access-control.service';
 import { RequiresAccessFeature } from '../access/access-feature.guard';
 import { TwoFactorRoute } from '../access/two-factor-gate';
@@ -134,8 +133,8 @@ export class TwoFactorController {
     this.scripted(req);
     const userId = this.userId(req);
     await this.limit(req, userId);
-    await this.twoFactor.disableOwn(userId, (enrolment, enrolments) =>
-      this.requireCode(req, body, enrolment, enrolments),
+    await this.twoFactor.disableOwn(userId, (enrolment) =>
+      this.requireCode(req, body, enrolment, false),
     );
     if (!this.screen(req)) return { enabled: false };
     return back(routeUrl('escalated.admin.two-factor.index'), {
@@ -200,12 +199,15 @@ export class TwoFactorController {
     }
   }
 
-  /** Uses up the `code` or `recovery_code` sent, or refuses the request with a field error. */
+  /**
+   * Refuses the request with a field error unless its `code` or `recovery_code` is
+   * valid. Uses it up, except when the enrolment itself is removed next.
+   */
   private async requireCode(
     req: any,
     body: any,
     enrolment: TwoFactor,
-    enrolments?: Repository<TwoFactor>,
+    consume = true,
   ): Promise<void> {
     const code = typeof body?.code === 'string' ? body.code : '';
     const recovery = typeof body?.recovery_code === 'string' ? body.recovery_code : '';
@@ -221,9 +223,16 @@ export class TwoFactorController {
     }
 
     const usingRecovery = recovery.trim() !== '';
-    const passed = usingRecovery
-      ? await this.twoFactor.useRecoveryCode(enrolment, recovery, enrolments)
-      : await this.twoFactor.verifyAndConsume(enrolment, code, enrolments);
+    let passed: boolean;
+    if (consume) {
+      passed = usingRecovery
+        ? await this.twoFactor.useRecoveryCode(enrolment, recovery)
+        : await this.twoFactor.verifyAndConsume(enrolment, code);
+    } else {
+      passed = usingRecovery
+        ? this.twoFactor.recoveryCodesWithout(enrolment, recovery) !== null
+        : this.twoFactor.acceptedStep(enrolment, code) !== null;
+    }
     if (!passed) {
       this.logger.log(
         `Two-factor code refused for user ${enrolment.userId} from ${req?.ip ?? 'unknown'}`,
