@@ -167,7 +167,8 @@ Then set `access: { twoFactor: true }` or `ESCALATED_TWO_FACTOR=true`.
   from API clients. An unfinished setup is removed without one.
 - API token requests are not session-based and are not challenged.
 - Enrolments that earlier versions kept on the agent profile are moved to
-  `escalated_two_factor`, sealed, the first time they are used.
+  `escalated_two_factor`, sealed, the first time they are used, or when the
+  profile is given to another user.
 
 ### Requiring it
 

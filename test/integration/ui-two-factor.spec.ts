@@ -5,6 +5,7 @@ import { Secret, TOTP } from 'otpauth';
 import { DataSource, Repository } from 'typeorm';
 import { AgentProfile, EscalatedSettings, TwoFactor } from '../../src/entities';
 import { ApiTokenGuard } from '../../src/guards/api-token.guard';
+import { AgentService } from '../../src/services/agent.service';
 import { ApiTokenService } from '../../src/services/api-token.service';
 import { TwoFactorService } from '../../src/services/two-factor.service';
 import { bootEscalatedModule } from './boot-escalated-module';
@@ -528,6 +529,65 @@ describe('two-factor switched on', () => {
       const moved = (await w.service.confirmedFor(next))!;
       expect(w.service.acceptedStep(moved, code(secret))).toBeNull();
       expect(w.service.acceptedStep(moved, code(theirs))).not.toBeNull();
+    });
+
+    it('leaves the enrolment with its user when the profile is given to another one', async () => {
+      const agents = w.app.get(AgentService);
+      const give = async (user: number, data: object = {}) => {
+        const { user: next } = staff(w);
+        const { id } = await profiles.findOneByOrFail({ userId: user });
+        await agents.update(id, { userId: next, ...data });
+        return { next, profile: await profiles.findOneByOrFail({ id }) };
+      };
+      const none = {
+        twoFactorEnabled: false,
+        twoFactorSecret: null,
+        twoFactorRecoveryCodes: null,
+      };
+
+      const { user, secret } = await legacy();
+      const { next, profile } = await give(user, { twoFactorEnabled: true });
+      expect(profile).toMatchObject({ userId: next, ...none });
+      expect(await w.service.confirmedFor(next)).toBeNull();
+      const kept = (await w.service.confirmedFor(user))!;
+      expect(w.service.acceptedStep(kept, code(secret))).not.toBeNull();
+
+      // Also while another request has stored the enrolment, but not cleared the profile yet.
+      const { user: moving } = await legacy();
+      let given: Awaited<ReturnType<typeof give>>;
+      before(profiles, 'update', async () => {
+        given = await give(moving);
+      });
+      expect(await w.service.confirmedFor(moving)).not.toBeNull();
+      expect(given!.profile).toMatchObject(none);
+      expect(await w.service.confirmedFor(given!.next)).toBeNull();
+
+      // What the caller sets is for the new user.
+      const { user: third } = await legacy();
+      const theirs = new Secret({ size: 20 }).base32;
+      const set = await give(third, { twoFactorEnabled: true, twoFactorSecret: theirs });
+      expect(set.profile).toMatchObject({
+        twoFactorEnabled: true,
+        twoFactorSecret: theirs,
+        twoFactorRecoveryCodes: null,
+      });
+      expect(await w.service.confirmedFor(third)).not.toBeNull();
+    });
+
+    it('does not give a profile away while the enrolment on it cannot be moved', async () => {
+      const { user, secret } = await legacy();
+      const { id } = await profiles.findOneByOrFail({ userId: user });
+      jest
+        .spyOn(w.service as any, 'storeWhileEnabled')
+        .mockRejectedValue(new Error('connection lost'));
+      await expect(w.app.get(AgentService).update(id, { userId: staff(w).user })).rejects.toThrow(
+        'connection lost',
+      );
+      expect(await profiles.findOneByOrFail({ id })).toMatchObject({
+        userId: user,
+        twoFactorEnabled: true,
+        twoFactorSecret: secret,
+      });
     });
 
     it('never lets a request in while an enrolment is moved, even when inserts fail', async () => {
@@ -1270,6 +1330,58 @@ describe('two-factor switched on', () => {
 });
 
 describe('two-factor with a query cache that is always on', () => {
+  it('touches nobody without a user ID, also when TypeORM ignores missing criteria', async () => {
+    const nest = await bootEscalatedModule({
+      database: {
+        type: 'better-sqlite3',
+        database: ':memory:',
+        invalidWhereValuesBehavior: { null: 'ignore', undefined: 'ignore' },
+      },
+      escalated: { access: { twoFactor: true }, twoFactor: { secret: KEY } },
+    });
+    const source = nest.get(DataSource);
+    await source.initialize();
+    await source.synchronize();
+    try {
+      const service = nest.get(TwoFactorService);
+      const { qr_uri, recovery_codes } = await service.setup(1, 'user@example.com');
+      const secret = new URL(qr_uri).searchParams.get('secret')!;
+      await service.confirm(1, code(secret));
+      const pending = await service.setup(2, 'user@example.com');
+      const next = code(new URL(pending.qr_uri).searchParams.get('secret')!);
+      await source.getRepository(AgentProfile).save({
+        userId: 3,
+        twoFactorEnabled: true,
+        twoFactorSecret: new Secret({ size: 20 }).base32,
+      } as any);
+      const rows = async () => [
+        await source.getRepository(TwoFactor).find(),
+        await source.getRepository(AgentProfile).find(),
+      ];
+      const stored = await rows();
+      const enrolment = (await service.confirmedFor(1))!;
+      for (const missing of [null, undefined, ''] as any[]) {
+        expect(await service.confirmedFor(missing)).toBeNull();
+        const nobody = { ...enrolment, id: missing } as TwoFactor;
+        for (const call of [
+          () => service.pendingFor(missing),
+          () => service.setup(missing, 'user@example.com'),
+          () => service.confirm(missing, next),
+          () => service.disableOwn(missing, () => undefined),
+          () => service.disable(missing),
+          () => service.reset(missing),
+          () => service.verifyAndConsume(nobody, code(secret, 1)),
+          () => service.useRecoveryCode(nobody, recovery_codes[0]),
+        ]) {
+          await expect(call()).rejects.toThrow('is missing');
+        }
+        expect(await rows()).toEqual(stored);
+      }
+    } finally {
+      await source.destroy();
+    }
+  });
+
   it('does not decide from cached answers', async () => {
     const nest = await bootEscalatedModule({
       database: {

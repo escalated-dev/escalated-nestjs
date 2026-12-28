@@ -51,6 +51,19 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 /**
+ * Criteria for a read or a write, none of them missing: TypeORM can be told to
+ * ignore missing ones, and would then use every row.
+ */
+function exactly<T extends object>(criteria: T): T {
+  for (const [name, value] of Object.entries(criteria)) {
+    if (value === null || value === undefined || value === '') {
+      throw new Error(`Two-factor authentication: ${name} is missing.`);
+    }
+  }
+  return criteria;
+}
+
+/**
  * Two-factor authentication (ADR 2026-10-29-configurable-access-features):
  * TOTP through the `otpauth` library, single-use recovery codes, and the
  * enrolment a staff user keeps in `escalated_two_factor`, sealed at rest.
@@ -163,7 +176,7 @@ export class TwoFactorService {
     if (step === null) return false;
     // Only advance from the step read, so two requests with one code cannot both pass.
     const result = await this.enrolments.update(
-      { id: enrolment.id, lastUsedStep: Or(IsNull(), LessThan(step)) },
+      exactly({ id: enrolment.id, lastUsedStep: Or(IsNull(), LessThan(step)) }),
       { lastUsedStep: step },
     );
     if (result.affected !== 1) return false;
@@ -182,7 +195,7 @@ export class TwoFactorService {
       const recoveryCodes = this.seal(JSON.stringify(codes));
       // Only replace the codes read, so two requests with one code cannot both pass.
       const result = await this.enrolments.update(
-        { id: enrolment.id, recoveryCodes: current.recoveryCodes! },
+        exactly({ id: enrolment.id, recoveryCodes: current.recoveryCodes! }),
         { recoveryCodes },
       );
       if (result.affected === 1) {
@@ -261,7 +274,7 @@ export class TwoFactorService {
         'Two-factor authentication is already enabled. Disable it first to set it up again.',
       );
     }
-    if (older) await this.enrolments.delete({ id: older.id, confirmedAt: IsNull() });
+    if (older) await this.enrolments.delete(exactly({ id: older.id, confirmedAt: IsNull() }));
     const secret = this.generateSecret();
     const recoveryCodes = this.generateRecoveryCodes();
     const pending = this.enrolments.create({
@@ -277,7 +290,7 @@ export class TwoFactorService {
       const found = await this.stored(TwoFactor, { userId }).catch(() => null);
       if (found?.secret === pending.secret) {
         // Stored before the error: nobody has seen this setup.
-        await this.enrolments.delete({ id: found.id, confirmedAt: IsNull() });
+        await this.enrolments.delete(exactly({ id: found.id, confirmedAt: IsNull() }));
       } else if (isUniqueViolation(error)) {
         throw new ConflictException(
           'Another two-factor setup was started at the same moment. Please try again.',
@@ -299,11 +312,11 @@ export class TwoFactorService {
     // One write, only as read: another setup may have replaced it, or another request
     // confirmed it, since. When it fails, the code is still unused.
     const result = await this.enrolments.update(
-      {
+      exactly({
         id: pending.id,
         confirmedAt: IsNull(),
         lastUsedStep: pending.lastUsedStep ?? IsNull(),
-      },
+      }),
       { confirmedAt: new Date(), lastUsedStep: step },
     );
     if (result.affected !== 1) return null;
@@ -328,12 +341,14 @@ export class TwoFactorService {
       if (enrolment.confirmedAt) await verify(enrolment);
       // First, so what is left there can never bring a removed enrolment back.
       await this.clearProfile(userId, !!enrolment.confirmedAt);
-      const removed = await this.enrolments.delete({
-        id: enrolment.id,
-        confirmedAt: enrolment.confirmedAt ? Not(IsNull()) : IsNull(),
-        lastUsedStep: enrolment.lastUsedStep ?? IsNull(),
-        recoveryCodes: enrolment.recoveryCodes ?? IsNull(),
-      });
+      const removed = await this.enrolments.delete(
+        exactly({
+          id: enrolment.id,
+          confirmedAt: enrolment.confirmedAt ? Not(IsNull()) : IsNull(),
+          lastUsedStep: enrolment.lastUsedStep ?? IsNull(),
+          recoveryCodes: enrolment.recoveryCodes ?? IsNull(),
+        }),
+      );
       if (removed.affected === 1) return;
       const now = await this.stored(TwoFactor, { userId });
       if (!now) return;
@@ -355,7 +370,9 @@ export class TwoFactorService {
   ): Promise<T | null> {
     const runner = this.enrolments.manager.connection.createQueryRunner('master');
     try {
-      return await runner.manager.getRepository(entity).findOne({ where, cache: false });
+      return await runner.manager
+        .getRepository(entity)
+        .findOne({ where: exactly(where), cache: false });
     } finally {
       await runner.release();
     }
@@ -365,7 +382,7 @@ export class TwoFactorService {
   async disable(userId: UserId): Promise<void> {
     // First, so that it cannot be moved again: see `storeWhileEnabled`.
     await this.clearProfile(userId, true);
-    await this.enrolments.delete({ userId });
+    await this.enrolments.delete(exactly({ userId }));
   }
 
   /**
@@ -374,18 +391,15 @@ export class TwoFactorService {
    */
   private async clearProfile(userId: UserId, enabled: boolean): Promise<void> {
     await this.profiles.update(
-      { userId, twoFactorEnabled: false, twoFactorSecret: Not(IsNull()) },
+      exactly({ userId, twoFactorEnabled: false, twoFactorSecret: Not(IsNull()) }),
       { twoFactorSecret: null as any, twoFactorRecoveryCodes: null as any },
     );
     if (!enabled) return;
-    await this.profiles.update(
-      { userId, twoFactorEnabled: true },
-      {
-        twoFactorEnabled: false,
-        twoFactorSecret: null as any,
-        twoFactorRecoveryCodes: null as any,
-      },
-    );
+    await this.profiles.update(exactly({ userId, twoFactorEnabled: true }), {
+      twoFactorEnabled: false,
+      twoFactorSecret: null as any,
+      twoFactorRecoveryCodes: null as any,
+    });
   }
 
   /**

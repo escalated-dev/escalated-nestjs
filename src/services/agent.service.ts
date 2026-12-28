@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
 import { AgentProfile } from '../entities/agent-profile.entity';
@@ -7,6 +7,7 @@ import { Skill } from '../entities/skill.entity';
 import { AgentSkill } from '../entities/agent-skill.entity';
 import { Ticket } from '../entities/ticket.entity';
 import { UserId } from '../config/user-id-column';
+import { TwoFactorService } from './two-factor.service';
 
 export interface AgentSkillAssignment {
   skillId: number;
@@ -26,6 +27,7 @@ export class AgentService {
     private readonly agentSkillRepo: Repository<AgentSkill>,
     @InjectRepository(Ticket)
     private readonly ticketRepo: Repository<Ticket>,
+    @Optional() private readonly twoFactor?: TwoFactorService,
   ) {}
 
   async findAll(): Promise<AgentProfile[]> {
@@ -75,7 +77,18 @@ export class AgentService {
   }
 
   async update(id: number, data: Partial<AgentProfile>): Promise<AgentProfile> {
-    await this.findById(id);
+    const { userId } = await this.findById(id);
+    if (this.twoFactor && data.userId !== undefined && String(data.userId) !== String(userId)) {
+      // What an earlier version kept here for the previous user is moved to their own
+      // enrolment first (or this fails), and is never handed to the next one.
+      await this.twoFactor.confirmedFor(userId);
+      data = {
+        ...data,
+        twoFactorEnabled: !!data.twoFactorSecret && !!data.twoFactorEnabled,
+        twoFactorSecret: data.twoFactorSecret ?? (null as any),
+        twoFactorRecoveryCodes: data.twoFactorRecoveryCodes ?? (null as any),
+      };
+    }
     await this.profileRepo.update(id, data);
     return this.findById(id);
   }
