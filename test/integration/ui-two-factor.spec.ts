@@ -1,7 +1,7 @@
 import { Controller, INestApplication, Post, Req } from '@nestjs/common';
 import session from 'express-session';
 import { Secret, TOTP } from 'otpauth';
-import { DataSource } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { AgentProfile, EscalatedSettings, TwoFactor } from '../../src/entities';
 import { ApiTokenGuard } from '../../src/guards/api-token.guard';
 import { ApiTokenService } from '../../src/services/api-token.service';
@@ -153,7 +153,7 @@ describe('two-factor switched off (the default)', () => {
     ).toBe(404);
     expect((await user.request('/escalated/two-factor/challenge')).status).toBe(404);
     expect(
-      (await user.request('/escalated/two-factor/challenge', { body: { code: '000000' } })).status,
+      (await user.request('/escalated/two-factor/challenge', { body: { code: 'abcdef' } })).status,
     ).toBe(404);
   });
 
@@ -250,7 +250,10 @@ describe('two-factor switched on', () => {
   it('refuses a wrong code with a code error', async () => {
     const user = staff(w);
     const { secret } = await enrol(w, user.user);
-    const wrong = String((Number(code(secret)) + 1) % 1_000_000).padStart(6, '0');
+    const valid = [-2, -1, 0, 1, 2].map((offset) => code(secret, offset));
+    const wrong = ['111111', '222222', '333333', '444444', '555555', '666666'].find(
+      (candidate) => !valid.includes(candidate),
+    );
 
     const res = await user.request('/escalated/two-factor/challenge', {
       body: { code: wrong },
@@ -302,17 +305,50 @@ describe('two-factor switched on', () => {
     expect(w.service.recoveryCodes(enrolment)).toEqual(recovery.slice(1));
   });
 
+  it('refuses a recovery code when the enrolment read has changed or gone', async () => {
+    const user = staff(w);
+    const { recovery } = await enrol(w, user.user);
+    const [first, second, third] = await Promise.all(
+      [1, 2, 3].map(async () => (await w.service.confirmedFor(user.user))!),
+    );
+
+    expect(await w.service.useRecoveryCode(first, recovery[0])).toBe(true);
+    expect(await w.service.useRecoveryCode(second, recovery[0])).toBe(false);
+    const stored = (await w.service.confirmedFor(user.user))!;
+    expect(w.service.recoveryCodes(stored)).toEqual(recovery.slice(1));
+
+    await w.service.disable(user.user);
+    expect(await w.service.useRecoveryCode(stored, recovery[1])).toBe(false);
+    expect(await w.service.useRecoveryCode(third, recovery[1])).toBe(false);
+  });
+
+  it('does not let a new setup replace an enrolment confirmed at that moment', async () => {
+    const user = staff(w);
+    await enrol(w, user.user);
+    const before = await w.source.getRepository(TwoFactor).findOneBy({ userId: user.user });
+    // As read just before it was confirmed.
+    const read = jest.spyOn(w.service, 'confirmedFor').mockResolvedValueOnce(null);
+    try {
+      await expect(w.service.setup(user.user, 'user@example.com')).rejects.toThrow();
+    } finally {
+      read.mockRestore();
+    }
+    expect(await w.source.getRepository(TwoFactor).findOneBy({ userId: user.user })).toEqual(
+      before,
+    );
+  });
+
   it('throttles the verify route', async () => {
     const user = staff(w);
     await enrol(w, user.user);
     for (let attempt = 0; attempt < 5; attempt += 1) {
       await user.request('/escalated/two-factor/challenge', {
-        body: { code: '000000' },
+        body: { code: 'abcdef' },
         json: true,
       });
     }
     const res = await user.request('/escalated/two-factor/challenge', {
-      body: { code: '000000' },
+      body: { code: 'abcdef' },
       json: true,
     });
     expect(res.status).toBe(429);
@@ -457,6 +493,48 @@ describe('two-factor switched on', () => {
         expect(res.status).toBe(429);
       }
       expect(await enrolmentOf(user)).not.toBeNull();
+    });
+
+    it('needs a code for a setup confirmed after it was read', async () => {
+      const user = staff(w);
+      const setup = await w.service.setup(user.user, 'user@example.com');
+      const secret = new URL(setup.qr_uri).searchParams.get('secret')!;
+      const findOne = Repository.prototype.findOne;
+      const read = jest.spyOn(Repository.prototype, 'findOne').mockImplementation(async function (
+        this: Repository<any>,
+        options: any,
+      ) {
+        const found = await findOne.call(this, options);
+        if (found instanceof TwoFactor && !found.confirmedAt) {
+          read.mockRestore();
+          await w.source.getRepository(TwoFactor).update(found.id, { confirmedAt: new Date() });
+        }
+        return found;
+      });
+      try {
+        const res = await user.request(DISABLE, { body: {}, json: true });
+        expect(res.status).toBe(422);
+        expect(Object.keys((await res.json()).errors)).toEqual(['code']);
+      } finally {
+        read.mockRestore();
+      }
+      expect((await enrolmentOf(user))?.confirmedAt).toBeInstanceOf(Date);
+
+      await user.request('/escalated/two-factor/challenge', {
+        body: { recovery_code: setup.recovery_codes[0] },
+      });
+      const res = await user.request(DISABLE, { body: { code: code(secret) }, json: true });
+      expect(res.status).toBe(200);
+      expect(await enrolmentOf(user)).toBeNull();
+    });
+
+    it('does not report success when the enrolment is not there to remove', async () => {
+      const { user } = await passed();
+      await expect(
+        w.service.disableOwn(user.user, async (enrolment, enrolments) => {
+          await enrolments.delete(enrolment.id);
+        }),
+      ).rejects.toThrow('has changed');
     });
 
     it('removes an unfinished setup without a code', async () => {

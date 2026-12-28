@@ -1,4 +1,12 @@
-import { BadRequestException, Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  HttpException,
+  Inject,
+  Injectable,
+  Logger,
+  Optional,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, IsNull, LessThan, Not, Or, Repository } from 'typeorm';
 import { randomBytes, timingSafeEqual } from 'crypto';
@@ -155,8 +163,14 @@ export class TwoFactorService {
     });
     if (index < 0) return false;
     codes.splice(index, 1);
-    enrolment.recoveryCodes = this.seal(JSON.stringify(codes));
-    await enrolments.update(enrolment.id, { recoveryCodes: enrolment.recoveryCodes });
+    const recoveryCodes = this.seal(JSON.stringify(codes));
+    // Only replace the codes read, so two requests with one code cannot both pass.
+    const result = await enrolments.update(
+      { id: enrolment.id, recoveryCodes: enrolment.recoveryCodes! },
+      { recoveryCodes },
+    );
+    if (result.affected !== 1) return false;
+    enrolment.recoveryCodes = recoveryCodes;
     return true;
   }
 
@@ -227,7 +241,7 @@ export class TwoFactorService {
 
   /**
    * Removes the signed-in user's own enrolment. For a confirmed one `check` must
-   * first use up a code, by throwing unless it is valid. Both happen in one
+   * first use up a code, or refuse with an HTTP exception. Both happen in one
    * transaction, so a code is not used up when the removal fails.
    */
   async disableOwn(
@@ -236,19 +250,38 @@ export class TwoFactorService {
   ): Promise<void> {
     // Moves an enrolment still on the agent profile here, so it needs a code too.
     await this.confirmedFor(userId);
-    await this.enrolments.manager.transaction(async (manager) => {
+    const refusal = await this.enrolments.manager.transaction(async (manager) => {
       const enrolments = manager.getRepository(TwoFactor);
       // Locked: an unfinished setup may be confirmed at this moment.
-      const enrolment = await enrolments.findOne({
-        where: { userId },
-        ...(SQLITE.includes(manager.connection.options.type)
-          ? {}
-          : { lock: { mode: 'pessimistic_write' as const } }),
-      });
-      if (enrolment?.confirmedAt) await check(enrolment, enrolments);
-      if (enrolment) await enrolments.delete(enrolment.id);
+      const lock = SQLITE.includes(manager.connection.options.type)
+        ? {}
+        : { lock: { mode: 'pessimistic_write' as const } };
+      let enrolment = await enrolments.findOne({ where: { userId }, ...lock });
+      if (enrolment && !enrolment.confirmedAt) {
+        const removed = await enrolments.delete({ id: enrolment.id, confirmedAt: IsNull() });
+        // Not removed: without a lock it was confirmed after it was read, and needs a code.
+        enrolment = removed.affected
+          ? null
+          : await enrolments.findOne({ where: { userId }, ...lock });
+      }
+      if (enrolment) {
+        try {
+          await check(enrolment, enrolments);
+        } catch (error) {
+          // A refusal changed nothing. Rolling back would undo what other requests
+          // wrote meanwhile on SQLite's one connection.
+          if (error instanceof HttpException) return error;
+          throw error;
+        }
+        const removed = await enrolments.delete(enrolment.id);
+        if (removed.affected !== 1) {
+          throw new ConflictException('Two-factor authentication has changed. Please try again.');
+        }
+      }
       await this.clearProfile(userId, manager);
+      return null;
     });
+    if (refusal) throw refusal;
   }
 
   /** Removes a user's enrolment without a code (a reset for a lost device). */
