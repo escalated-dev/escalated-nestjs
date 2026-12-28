@@ -351,6 +351,124 @@ describe('two-factor switched on', () => {
     expect(await w.source.getRepository(TwoFactor).countBy({ userId: user.user })).toBe(1);
   });
 
+  describe('switching it off', () => {
+    const DISABLE = '/escalated/admin/settings/two-factor/disable';
+
+    /** An enrolled user whose session has passed the challenge, with the last recovery code. */
+    async function passed() {
+      const user = staff(w);
+      const { secret, recovery } = await enrol(w, user.user);
+      const res = await user.request('/escalated/two-factor/challenge', {
+        body: { recovery_code: recovery[7] },
+      });
+      expect(res.status).toBe(303);
+      return { user, secret, recovery };
+    }
+
+    const enrolmentOf = (user: Browser) =>
+      w.source.getRepository(TwoFactor).findOneBy({ userId: user.user });
+
+    it('tells the page and API clients that a code is needed', async () => {
+      const { user } = await passed();
+      const path = '/escalated/admin/settings/two-factor';
+      const page = await user.page(path);
+      expect(page.props).toMatchObject({ enabled: true, disable_requires_code: true });
+      expect(await (await user.request(path, { json: true })).json()).toEqual({
+        enabled: true,
+        pending: false,
+        required: false,
+        disable_requires_code: true,
+      });
+    });
+
+    it.each([
+      ['nothing', {}, 'code'],
+      ['an empty code', { code: ' ' }, 'code'],
+      ['a wrong code', { code: 'abcdef' }, 'code'],
+      ['a wrong recovery code', { recovery_code: 'AAAA1111-BBBB2222' }, 'recovery_code'],
+      ['a list', { code: ['123456'] }, 'code'],
+      ['an object', { recovery_code: { a: 1 } }, 'code'],
+    ])('refuses %s', async (_name, body, field) => {
+      const { user, recovery } = await passed();
+
+      const json = await user.request(DISABLE, { body, json: true });
+      expect(json.status).toBe(422);
+      expect(Object.keys((await json.json()).errors)).toEqual([field]);
+
+      expect((await user.request(DISABLE, { body })).status).toBe(303);
+      const page = await user.page('/escalated/admin/settings/two-factor');
+      expect(Object.keys(page.props.errors)).toEqual([field]);
+      expect(page.props.enabled).toBe(true);
+
+      expect(w.service.recoveryCodes((await enrolmentOf(user))!)).toEqual(recovery.slice(0, 7));
+    });
+
+    it.each([true, false])('takes an authenticator code (JSON: %s)', async (json) => {
+      const { user, secret } = await passed();
+      const res = await user.request(DISABLE, { body: { code: code(secret) }, json });
+      expect(res.status).toBe(json ? 200 : 303);
+      if (json) expect(await res.json()).toEqual({ enabled: false });
+      expect(await enrolmentOf(user)).toBeNull();
+    });
+
+    it('takes a recovery code', async () => {
+      const { user, recovery } = await passed();
+      const res = await user.request(DISABLE, { body: { recovery_code: recovery[0] } });
+      expect(res.status).toBe(303);
+      expect(await enrolmentOf(user)).toBeNull();
+    });
+
+    it('refuses a code that was already used', async () => {
+      const { user, secret, recovery } = await passed();
+      const once = code(secret);
+      expect(await w.service.verifyAndConsume((await enrolmentOf(user))!, once)).toBe(true);
+
+      for (const body of [{ code: once }, { recovery_code: recovery[7] }]) {
+        expect((await user.request(DISABLE, { body, json: true })).status).toBe(422);
+      }
+      expect(await enrolmentOf(user)).not.toBeNull();
+    });
+
+    it('does not use up the code when the removal fails', async () => {
+      const { user, recovery } = await passed();
+      await w.source.query(
+        "CREATE TRIGGER stop_delete BEFORE DELETE ON escalated_two_factor BEGIN SELECT RAISE(ABORT, 'stopped'); END",
+      );
+      try {
+        const res = await user.request(DISABLE, {
+          body: { recovery_code: recovery[0] },
+          json: true,
+        });
+        expect(res.status).toBe(500);
+      } finally {
+        await w.source.query('DROP TRIGGER stop_delete');
+      }
+      expect(w.service.recoveryCodes((await enrolmentOf(user))!)).toEqual(recovery.slice(0, 7));
+    });
+
+    it('shares the attempt limit with the challenge', async () => {
+      const { user, recovery } = await passed(); // the first attempt
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const res = await user.request(DISABLE, { body: { code: 'abcdef' }, json: true });
+        expect(res.status).toBe(422);
+      }
+      for (const path of [DISABLE, '/escalated/two-factor/challenge']) {
+        const res = await user.request(path, { body: { recovery_code: recovery[0] }, json: true });
+        expect(res.status).toBe(429);
+      }
+      expect(await enrolmentOf(user)).not.toBeNull();
+    });
+
+    it('removes an unfinished setup without a code', async () => {
+      const user = staff(w);
+      await w.service.setup(user.user, 'user@example.com');
+      expect((await user.request(DISABLE, { body: {} })).status).toBe(303);
+      expect(await enrolmentOf(user)).toBeNull();
+      // Nothing left to remove is not an error either.
+      expect((await user.request(DISABLE, { body: {} })).status).toBe(303);
+    });
+  });
+
   it('lets an agent who is not an admin enrol, with the secret sealed and never in props', async () => {
     const agent = staff(w, 'agent');
     const index = await agent.page('/escalated/admin/settings/two-factor');

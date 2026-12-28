@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The audit copy of an inbound webhook payload no longer keeps the base64 contents of inline-sent files (Postmark's `Attachments`, a Mailgun JSON post's `attachments`); names, types and content IDs stay.
 - Staff API `POST /tickets/{reference}/macro` now answers `Macro "<name>" applied.` as staff API contract v1 says. An unknown macro, or one that is neither shared nor yours, is 404 instead of 422. A missing or non-integer `macro_id` is still 422.
 
+### Security
+
+- Turning two-factor off needs an authenticator or recovery code, on the settings page and for API clients. It shares the challenge's limit of 5 attempts per user per minute. An unfinished setup is still removed without a code.
+
+### Upgrading
+
+- Update the published `@escalated-dev/escalated` UI assets together with this version. Older ones do not ask for the code that turning two-factor off now needs.
+
 ### Documentation
 
 - The quick start and getting started guide build the tagged GitHub release and install the archive, because the package is not on npm.

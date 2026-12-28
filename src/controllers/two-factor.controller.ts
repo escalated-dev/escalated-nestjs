@@ -16,6 +16,7 @@ import {
   InjectThrottlerStorage,
   type ThrottlerStorage,
 } from '@nestjs/throttler';
+import type { Repository } from 'typeorm';
 import { AccessControlService } from '../access/access-control.service';
 import { RequiresAccessFeature } from '../access/access-feature.guard';
 import { TwoFactorRoute } from '../access/two-factor-gate';
@@ -29,6 +30,7 @@ import {
 } from '../access/two-factor-session';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
 import { missingUserMessage } from '../config/request-user';
+import type { TwoFactor } from '../entities/two-factor.entity';
 import { ESCALATED_ROUTE_GROUP, EscalatedStaffGuard } from '../guards/escalated-route.guard';
 import { TwoFactorService } from '../services/two-factor.service';
 import { back, inertia, redirect } from '../ui/inertia';
@@ -36,7 +38,7 @@ import { EscalatedUi, UiValidationException } from '../ui/inertia.interceptor';
 import { isScriptedRequest, wantsPage } from '../ui/request';
 import { routeUrl } from '../ui/routes';
 
-/** Verify attempts per user per minute (Laravel's `escalated-two-factor` limiter). */
+/** Attempts per user per minute, challenge and disable together (Laravel's `escalated-two-factor` limiter). */
 const VERIFY_LIMIT = 5;
 const VERIFY_WINDOW_MS = 60_000;
 
@@ -79,6 +81,7 @@ export class TwoFactorController {
       enabled: !!(await this.twoFactor.confirmedFor(userId)),
       pending: !!(await this.twoFactor.pendingFor(userId)),
       required: await this.twoFactor.required(),
+      disable_requires_code: true,
     };
     return this.screen(req) ? inertia('Escalated/Admin/Settings/TwoFactor', props) : props;
   }
@@ -127,9 +130,13 @@ export class TwoFactorController {
   @HttpCode(200)
   @RequiresAccessFeature('two_factor')
   @TwoFactorRoute('enrolment')
-  async disable(@Req() req: any) {
+  async disable(@Body() body: any, @Req() req: any) {
     this.scripted(req);
-    await this.twoFactor.disable(this.userId(req));
+    const userId = this.userId(req);
+    await this.limit(req, userId);
+    await this.twoFactor.disableOwn(userId, (enrolment, enrolments) =>
+      this.requireCode(req, body, enrolment, enrolments),
+    );
     if (!this.screen(req)) return { enabled: false };
     return back(routeUrl('escalated.admin.two-factor.index'), {
       success: 'Two-factor authentication disabled.',
@@ -166,33 +173,7 @@ export class TwoFactorController {
       );
     }
 
-    const code = typeof body?.code === 'string' ? body.code : '';
-    const recovery = typeof body?.recovery_code === 'string' ? body.recovery_code : '';
-    if (!code.trim() && !recovery.trim()) {
-      throw new UiValidationException({ code: 'The code field is required.' });
-    }
-    if (code.length > 16 || recovery.length > 64) {
-      throw new UiValidationException(
-        recovery
-          ? { recovery_code: 'That recovery code is not valid.' }
-          : { code: 'That code is not valid.' },
-      );
-    }
-
-    const usingRecovery = recovery.trim() !== '';
-    const passed = usingRecovery
-      ? await this.twoFactor.useRecoveryCode(enrolment, recovery)
-      : await this.twoFactor.verifyAndConsume(enrolment, code);
-    if (!passed) {
-      this.logger.log(
-        `Two-factor challenge failed for user ${userId} from ${req?.ip ?? 'unknown'}`,
-      );
-      throw new UiValidationException(
-        usingRecovery
-          ? { recovery_code: 'That recovery code is not valid.' }
-          : { code: 'That code is not valid.' },
-      );
-    }
+    await this.requireCode(req, body, enrolment);
 
     const intended = takeIntendedUrl(req);
     await regenerateSession(req);
@@ -216,6 +197,42 @@ export class TwoFactorController {
   private scripted(req: any): void {
     if (this.screen(req) && !isScriptedRequest(req)) {
       throw new ForbiddenException('Screen forms must be sent by the Escalated client');
+    }
+  }
+
+  /** Uses up the `code` or `recovery_code` sent, or refuses the request with a field error. */
+  private async requireCode(
+    req: any,
+    body: any,
+    enrolment: TwoFactor,
+    enrolments?: Repository<TwoFactor>,
+  ): Promise<void> {
+    const code = typeof body?.code === 'string' ? body.code : '';
+    const recovery = typeof body?.recovery_code === 'string' ? body.recovery_code : '';
+    if (!code.trim() && !recovery.trim()) {
+      throw new UiValidationException({ code: 'The code field is required.' });
+    }
+    if (code.length > 16 || recovery.length > 64) {
+      throw new UiValidationException(
+        recovery
+          ? { recovery_code: 'That recovery code is not valid.' }
+          : { code: 'That code is not valid.' },
+      );
+    }
+
+    const usingRecovery = recovery.trim() !== '';
+    const passed = usingRecovery
+      ? await this.twoFactor.useRecoveryCode(enrolment, recovery, enrolments)
+      : await this.twoFactor.verifyAndConsume(enrolment, code, enrolments);
+    if (!passed) {
+      this.logger.log(
+        `Two-factor code refused for user ${enrolment.userId} from ${req?.ip ?? 'unknown'}`,
+      );
+      throw new UiValidationException(
+        usingRecovery
+          ? { recovery_code: 'That recovery code is not valid.' }
+          : { code: 'That code is not valid.' },
+      );
     }
   }
 

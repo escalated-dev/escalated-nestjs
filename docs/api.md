@@ -52,7 +52,7 @@ Protected by `adminGuard`.
 | CRUD    | `/kb/categories`        | Manage KB categories      |
 | CRUD    | `/kb/articles`          | Manage KB articles        |
 | POST    | `/import/tickets`       | Bulk import tickets       |
-| GET/POST | `/settings/two-factor[/setup,/confirm,/disable]` | Your own two-factor enrolment (any staff user; 404 unless `access.twoFactor`) |
+| GET/POST | `/settings/two-factor[/setup,/confirm,/disable]` | Your own two-factor enrolment; `disable` needs a `code` or `recovery_code` once it is confirmed (any staff user; 404 unless `access.twoFactor`) |
 | GET     | `/audit-logs`           | View audit logs           |
 
 ### Customer Routes (`/escalated/customer/`)

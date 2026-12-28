@@ -1,6 +1,6 @@
 import { BadRequestException, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, LessThan, Not, Or, Repository } from 'typeorm';
+import { EntityManager, IsNull, LessThan, Not, Or, Repository } from 'typeorm';
 import { randomBytes, timingSafeEqual } from 'crypto';
 import { Secret, TOTP } from 'otpauth';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
@@ -14,6 +14,17 @@ import { SettingsService } from './settings.service';
 /** TOTP as RFC 6238 and escalated-laravel: SHA-1, 6 digits, 30-second steps. */
 const PERIOD = 30;
 const DIGITS = 6;
+/** TypeORM's SQLite drivers, which have no row locks. */
+const SQLITE = [
+  'sqlite',
+  'better-sqlite3',
+  'sqljs',
+  'cordova',
+  'nativescript',
+  'react-native',
+  'expo',
+  'capacitor',
+];
 /** Steps of clock drift accepted either side of now. */
 export const TWO_FACTOR_WINDOW = 1;
 
@@ -105,14 +116,18 @@ export class TwoFactorService {
    * Checks a code for an enrolment and records its time step, refusing a step
    * at or before the last one accepted, so a code works once.
    */
-  async verifyAndConsume(enrolment: TwoFactor, code: string): Promise<boolean> {
+  async verifyAndConsume(
+    enrolment: TwoFactor,
+    code: string,
+    enrolments: Repository<TwoFactor> = this.enrolments,
+  ): Promise<boolean> {
     const step = this.codeStep(this.open(enrolment.secret), code);
     if (step === null) return false;
     if (enrolment.lastUsedStep !== null && enrolment.lastUsedStep !== undefined) {
       if (step <= Number(enrolment.lastUsedStep)) return false;
     }
     // Only advance from the step read, so two requests with one code cannot both pass.
-    const result = await this.enrolments.update(
+    const result = await enrolments.update(
       { id: enrolment.id, lastUsedStep: Or(IsNull(), LessThan(step)) },
       { lastUsedStep: step },
     );
@@ -122,7 +137,11 @@ export class TwoFactorService {
   }
 
   /** Uses a recovery code: true, and it is removed, when it matches one. */
-  async useRecoveryCode(enrolment: TwoFactor, code: string): Promise<boolean> {
+  async useRecoveryCode(
+    enrolment: TwoFactor,
+    code: string,
+    enrolments: Repository<TwoFactor> = this.enrolments,
+  ): Promise<boolean> {
     const given = Buffer.from(
       String(code ?? '')
         .trim()
@@ -137,7 +156,7 @@ export class TwoFactorService {
     if (index < 0) return false;
     codes.splice(index, 1);
     enrolment.recoveryCodes = this.seal(JSON.stringify(codes));
-    await this.enrolments.update(enrolment.id, { recoveryCodes: enrolment.recoveryCodes });
+    await enrolments.update(enrolment.id, { recoveryCodes: enrolment.recoveryCodes });
     return true;
   }
 
@@ -206,12 +225,44 @@ export class TwoFactorService {
     return { recovery_codes: this.recoveryCodes(pending) };
   }
 
-  /** Removes the user's enrolment (their own, or an admin's reset for a lost device). */
+  /**
+   * Removes the signed-in user's own enrolment. For a confirmed one `check` must
+   * first use up a code, by throwing unless it is valid. Both happen in one
+   * transaction, so a code is not used up when the removal fails.
+   */
+  async disableOwn(
+    userId: UserId,
+    check: (enrolment: TwoFactor, enrolments: Repository<TwoFactor>) => Promise<void>,
+  ): Promise<void> {
+    // Moves an enrolment still on the agent profile here, so it needs a code too.
+    await this.confirmedFor(userId);
+    await this.enrolments.manager.transaction(async (manager) => {
+      const enrolments = manager.getRepository(TwoFactor);
+      // Locked: an unfinished setup may be confirmed at this moment.
+      const enrolment = await enrolments.findOne({
+        where: { userId },
+        ...(SQLITE.includes(manager.connection.options.type)
+          ? {}
+          : { lock: { mode: 'pessimistic_write' as const } }),
+      });
+      if (enrolment?.confirmedAt) await check(enrolment, enrolments);
+      if (enrolment) await enrolments.delete(enrolment.id);
+      await this.clearProfile(userId, manager);
+    });
+  }
+
+  /** Removes a user's enrolment without a code (a reset for a lost device). */
   async disable(userId: UserId): Promise<void> {
     await this.enrolments.delete({ userId });
-    const profile = await this.profiles.findOne({ where: { userId } });
+    await this.clearProfile(userId, this.profiles.manager);
+  }
+
+  /** Clears what earlier versions kept on the agent profile. */
+  private async clearProfile(userId: UserId, manager: EntityManager): Promise<void> {
+    const profiles = manager.getRepository(AgentProfile);
+    const profile = await profiles.findOne({ where: { userId } });
     if (profile?.twoFactorSecret || profile?.twoFactorEnabled) {
-      await this.profiles.update(profile.id, {
+      await profiles.update(profile.id, {
         twoFactorEnabled: false,
         twoFactorSecret: null as any,
         twoFactorRecoveryCodes: null as any,
