@@ -251,7 +251,7 @@ export class TwoFactorService {
     // Moves an enrolment still on the agent profile here, so it needs a code too.
     await this.confirmedFor(userId);
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const enrolment = await this.enrolments.findOne({ where: { userId } });
+      const enrolment = await this.stored(userId);
       if (enrolment?.confirmedAt) await verify(enrolment);
       // First, so what is left there can never bring a removed enrolment back.
       await this.clearProfile(userId);
@@ -265,6 +265,16 @@ export class TwoFactorService {
       if (removed.affected === 1) return;
     }
     throw new ConflictException('Two-factor authentication has changed. Please try again.');
+  }
+
+  /** The user's enrolment on the primary: a replica may not have it yet. */
+  private async stored(userId: UserId): Promise<TwoFactor | null> {
+    const runner = this.enrolments.manager.connection.createQueryRunner('master');
+    try {
+      return await runner.manager.getRepository(TwoFactor).findOne({ where: { userId } });
+    } finally {
+      await runner.release();
+    }
   }
 
   /** Removes a user's enrolment without a code (a reset for a lost device). */

@@ -1,4 +1,5 @@
 import { Controller, INestApplication, Post, Req } from '@nestjs/common';
+import { getRepositoryToken } from '@nestjs/typeorm';
 import session from 'express-session';
 import { Secret, TOTP } from 'otpauth';
 import { DataSource, Repository } from 'typeorm';
@@ -577,11 +578,11 @@ describe('two-factor switched on', () => {
       expect(await enrolmentOf(user)).toBeNull();
 
       const other = await passed();
+      const once = code(other.secret);
       const statuses = await Promise.all(
         [1, 2].map(
           async () =>
-            (await other.user.request(DISABLE, { body: { code: code(other.secret) }, json: true }))
-              .status,
+            (await other.user.request(DISABLE, { body: { code: once }, json: true })).status,
         ),
       );
       expect(statuses).toEqual([200, 200]);
@@ -590,6 +591,7 @@ describe('two-factor switched on', () => {
 
     it('refuses a code that a sign-in uses at the same moment', async () => {
       const { user, secret, recovery } = await passed();
+      const once = code(secret);
       const copy = async () => (await enrolmentOf(user))!;
       const uses = [
         {
@@ -597,10 +599,9 @@ describe('two-factor switched on', () => {
           check: accept(recovery[0]),
         },
         {
-          signIn: async () => w.service.verifyAndConsume(await copy(), code(secret)),
+          signIn: async () => w.service.verifyAndConsume(await copy(), once),
           check: (enrolment: TwoFactor) => {
-            if (w.service.acceptedStep(enrolment, code(secret)) === null)
-              throw new Error('refused');
+            if (w.service.acceptedStep(enrolment, once) === null) throw new Error('refused');
           },
         },
       ];
@@ -615,6 +616,24 @@ describe('two-factor switched on', () => {
         ).rejects.toThrow('refused');
         expect(await enrolmentOf(user)).not.toBeNull();
       }
+    });
+
+    it('asks for a code when a replica does not have the enrolment yet', async () => {
+      const { user } = await passed();
+      // What the pool of replicas answers; the primary has the row.
+      const replica = jest
+        .spyOn(w.app.get<Repository<TwoFactor>>(getRepositoryToken(TwoFactor)), 'findOne')
+        .mockResolvedValue(null);
+      try {
+        await expect(
+          w.service.disableOwn(user.user, () => {
+            throw new Error('needs a code');
+          }),
+        ).rejects.toThrow('needs a code');
+      } finally {
+        replica.mockRestore();
+      }
+      expect(await enrolmentOf(user)).not.toBeNull();
     });
 
     it('leaves what other requests wrote meanwhile alone when it is refused or fails', async () => {
