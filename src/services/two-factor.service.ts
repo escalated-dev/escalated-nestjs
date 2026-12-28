@@ -150,6 +150,7 @@ export class TwoFactorService {
     );
     if (result.affected !== 1) return false;
     enrolment.lastUsedStep = step;
+    await this.finishMove(enrolment);
     return true;
   }
 
@@ -168,6 +169,7 @@ export class TwoFactorService {
       );
       if (result.affected === 1) {
         enrolment.recoveryCodes = recoveryCodes;
+        await this.finishMove(enrolment);
         return true;
       }
       current = await this.stored(TwoFactor, { id: enrolment.id });
@@ -265,12 +267,13 @@ export class TwoFactorService {
   ): Promise<void> {
     // Moves an enrolment still on the agent profile here, so it needs a code too.
     await this.confirmedFor(userId);
+    const first = await this.stored(TwoFactor, { userId });
+    if (!first) return this.clearProfile(userId, false);
+    let enrolment = first;
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const enrolment = await this.stored(TwoFactor, { userId });
-      if (enrolment?.confirmedAt) await verify(enrolment);
+      if (enrolment.confirmedAt) await verify(enrolment);
       // First, so what is left there can never bring a removed enrolment back.
-      await this.clearProfile(userId, !!enrolment?.confirmedAt);
-      if (!enrolment) return;
+      await this.clearProfile(userId, !!enrolment.confirmedAt);
       const removed = await this.enrolments.delete({
         id: enrolment.id,
         confirmedAt: enrolment.confirmedAt ? Not(IsNull()) : IsNull(),
@@ -278,6 +281,11 @@ export class TwoFactorService {
         recoveryCodes: enrolment.recoveryCodes ?? IsNull(),
       });
       if (removed.affected === 1) return;
+      const now = await this.stored(TwoFactor, { userId });
+      if (!now) return;
+      // Removed by another request, and a new setup was started: not the one to remove.
+      if (now.id !== first.id) break;
+      enrolment = now;
     }
     throw new ConflictException('Two-factor authentication has changed. Please try again.');
   }
@@ -301,8 +309,9 @@ export class TwoFactorService {
 
   /** Removes a user's enrolment without a code (a reset for a lost device). */
   async disable(userId: UserId): Promise<void> {
-    await this.enrolments.delete({ userId });
+    // First, so that it is not moved back once the enrolment is gone.
     await this.clearProfile(userId, true);
+    await this.enrolments.delete({ userId });
   }
 
   /**
@@ -323,6 +332,21 @@ export class TwoFactorService {
         twoFactorRecoveryCodes: null as any,
       },
     );
+  }
+
+  /**
+   * Clears the agent profile when moving the enrolment stopped after it was stored.
+   * The code has been used by now, so an error here does not refuse it.
+   */
+  private async finishMove(enrolment: TwoFactor): Promise<void> {
+    if (!enrolment.confirmedAt) return;
+    try {
+      await this.clearProfile(enrolment.userId, true);
+    } catch (error) {
+      this.logger.warn(
+        `Could not clear user ${enrolment.userId}'s earlier two-factor data: ${(error as Error).message}`,
+      );
+    }
   }
 
   /** An admin's reset of a user's enrolment, as Laravel's `escalated:two-factor:reset`. */
@@ -352,16 +376,12 @@ export class TwoFactorService {
         { transaction: false },
       );
     } catch (error) {
-      // Another request moved it at the same moment.
+      // Another request moved it at the same moment, or it was stored before the error.
       const moved = await this.stored(TwoFactor, { userId, confirmedAt: Not(IsNull()) });
-      if (moved) return moved;
-      throw error;
+      if (!moved) throw error;
+      enrolment = moved;
     }
-    await this.profiles.update(profile.id, {
-      twoFactorEnabled: false,
-      twoFactorSecret: null as any,
-      twoFactorRecoveryCodes: null as any,
-    });
+    await this.clearProfile(userId, true);
     this.logger.log(`Moved user ${userId}'s two-factor enrolment to escalated_two_factor.`);
     return enrolment;
   }

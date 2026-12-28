@@ -359,6 +359,52 @@ describe('two-factor switched on', () => {
     expect(await w.source.getRepository(TwoFactor).countBy({ userId: other.user })).toBe(1);
   });
 
+  it('clears the agent profile when moving the enrolment was interrupted', async () => {
+    const profiles = w.source.getRepository(AgentProfile);
+    const legacy = (user: number) =>
+      profiles.save({
+        userId: user,
+        twoFactorEnabled: true,
+        twoFactorSecret: new Secret({ size: 20 }).base32,
+        twoFactorRecoveryCodes: ['OLD1-OLD2'],
+      } as any);
+    const cleared = async (user: number) =>
+      expect(await profiles.findOneByOrFail({ userId: user })).toMatchObject({
+        twoFactorEnabled: false,
+        twoFactorSecret: null,
+        twoFactorRecoveryCodes: null,
+      });
+
+    const { user } = staff(w);
+    await legacy(user);
+    const failing = {
+      afterInsert(event: any) {
+        if (event.metadata.target === TwoFactor) throw new Error('after the insert');
+      },
+    };
+    w.source.subscribers.push(failing);
+    try {
+      expect(await w.service.confirmedFor(user)).not.toBeNull();
+    } finally {
+      w.source.subscribers.splice(w.source.subscribers.indexOf(failing), 1);
+    }
+    await cleared(user);
+
+    // Stored, but never cleared: done at the next sign-in, with either kind of code.
+    for (const recover of [true, false]) {
+      const { user: other } = staff(w);
+      const { secret, recovery } = await enrol(w, other);
+      await legacy(other);
+      const enrolment = (await w.service.confirmedFor(other))!;
+      expect(
+        recover
+          ? await w.service.useRecoveryCode(enrolment, recovery[0])
+          : await w.service.verifyAndConsume(enrolment, code(secret, 1)),
+      ).toBe(true);
+      await cleared(other);
+    }
+  });
+
   it('does not let a new setup replace an enrolment confirmed at that moment', async () => {
     const user = staff(w);
     await enrol(w, user.user);
@@ -622,6 +668,21 @@ describe('two-factor switched on', () => {
         ),
       );
       expect(statuses).toEqual([200, 200]);
+      expect(await enrolmentOf(other.user)).toBeNull();
+    });
+
+    it('leaves a setup started after another request removed the enrolment', async () => {
+      const { user, recovery } = await passed();
+      const replace = async (enrolment: TwoFactor) => {
+        accept(recovery[0])(enrolment);
+        await w.service.disable(user.user);
+        await w.service.setup(user.user, 'user@example.com');
+      };
+      await expect(w.service.disableOwn(user.user, replace)).rejects.toThrow('has changed');
+      expect((await enrolmentOf(user))?.confirmedAt).toBeNull();
+
+      const other = await passed();
+      await w.service.disableOwn(other.user.user, () => w.service.disable(other.user.user));
       expect(await enrolmentOf(other.user)).toBeNull();
     });
 
