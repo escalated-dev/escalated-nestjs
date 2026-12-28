@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
 import { AgentProfile } from '../entities/agent-profile.entity';
@@ -13,6 +13,23 @@ export interface AgentSkillAssignment {
   skillId: number;
   proficiency?: number;
 }
+
+/**
+ * Without the columns in which earlier versions kept a two-factor enrolment. What is
+ * left there is only moved or cleared: see `TwoFactorService`.
+ */
+function withoutTwoFactor(data: Partial<AgentProfile>): Partial<AgentProfile> {
+  const {
+    twoFactorEnabled: _twoFactorEnabled,
+    twoFactorSecret: _twoFactorSecret,
+    twoFactorRecoveryCodes: _twoFactorRecoveryCodes,
+    ...rest
+  } = data;
+  return rest;
+}
+
+const changed = () =>
+  new ConflictException('The agent profile has just been changed. Please try again.');
 
 @Injectable()
 export class AgentService {
@@ -63,7 +80,10 @@ export class AgentService {
   }
 
   async create(data: Partial<AgentProfile>): Promise<AgentProfile> {
-    const profile = this.profileRepo.create(data);
+    if (data.id !== undefined && data.id !== null && (await this.stored(data.id))) {
+      throw new ConflictException(`Agent profile #${data.id} already exists`);
+    }
+    const profile = this.profileRepo.create(withoutTwoFactor(data));
     const saved = await this.profileRepo.save(profile);
 
     // Create capacity record
@@ -77,20 +97,39 @@ export class AgentService {
   }
 
   async update(id: number, data: Partial<AgentProfile>): Promise<AgentProfile> {
-    const { userId } = await this.findById(id);
-    if (this.twoFactor && data.userId !== undefined && String(data.userId) !== String(userId)) {
+    const profile = await this.stored(id);
+    if (!profile) throw new NotFoundException(`Agent profile #${id} not found`);
+    const changes = withoutTwoFactor(data);
+    const { userId } = profile;
+    if (changes.userId !== undefined && String(changes.userId) !== String(userId)) {
       // What an earlier version kept here for the previous user is moved to their own
-      // enrolment first (or this fails), and is never handed to the next one.
-      await this.twoFactor.confirmedFor(userId);
-      data = {
-        ...data,
-        twoFactorEnabled: !!data.twoFactorSecret && !!data.twoFactorEnabled,
-        twoFactorSecret: data.twoFactorSecret ?? (null as any),
-        twoFactorRecoveryCodes: data.twoFactorRecoveryCodes ?? (null as any),
-      };
+      // enrolment first, and is never handed to the next one.
+      const enrolled = profile.twoFactorEnabled && profile.twoFactorSecret;
+      if (enrolled && !(await this.twoFactor?.confirmedFor(userId))) throw changed();
+      const given = await this.profileRepo.update(
+        { id, userId },
+        {
+          ...changes,
+          twoFactorEnabled: false,
+          twoFactorSecret: null as any,
+          twoFactorRecoveryCodes: null as any,
+        },
+      );
+      if (given.affected === 0) throw changed();
+    } else if (Object.keys(changes).length) {
+      await this.profileRepo.update(id, changes);
     }
-    await this.profileRepo.update(id, data);
     return this.findById(id);
+  }
+
+  /** The profile as stored now, from the primary and past the query cache. */
+  private async stored(id: number): Promise<AgentProfile | null> {
+    const runner = this.profileRepo.manager.connection.createQueryRunner('master');
+    try {
+      return await runner.manager.findOne(AgentProfile, { where: { id }, cache: false });
+    } finally {
+      await runner.release();
+    }
   }
 
   async delete(id: number): Promise<void> {

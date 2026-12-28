@@ -561,17 +561,55 @@ describe('two-factor switched on', () => {
       expect(await w.service.confirmedFor(moving)).not.toBeNull();
       expect(given!.profile).toMatchObject(none);
       expect(await w.service.confirmedFor(given!.next)).toBeNull();
+    });
 
-      // What the caller sets is for the new user.
-      const { user: third } = await legacy();
-      const theirs = new Secret({ size: 20 }).base32;
-      const set = await give(third, { twoFactorEnabled: true, twoFactorSecret: theirs });
-      expect(set.profile).toMatchObject({
+    it('takes no credentials for the profile, and no existing one to create', async () => {
+      const admin = staff(w, 'admin');
+      const theirs = {
         twoFactorEnabled: true,
-        twoFactorSecret: theirs,
+        twoFactorSecret: new Secret({ size: 20 }).base32,
+        twoFactorRecoveryCodes: ['NEW1-NEW2'],
+      };
+      const send = (method: string, path: string, body: object) =>
+        admin.request(`/escalated/admin/agents${path}`, { method, body, json: true });
+      const { user: created } = staff(w);
+      expect((await send('POST', '', { userId: created, ...theirs })).status).toBe(201);
+      const { id, ...made } = await profiles.findOneByOrFail({ userId: created });
+      expect(made).toMatchObject({ twoFactorEnabled: false, twoFactorSecret: null });
+      for (const body of [theirs, { displayName: 'New name', ...theirs }]) {
+        expect((await send('PUT', `/${id}`, body)).status).toBe(200);
+      }
+      expect(await profiles.findOneByOrFail({ id })).toMatchObject({
+        displayName: 'New name',
+        twoFactorEnabled: false,
+        twoFactorSecret: null,
         twoFactorRecoveryCodes: null,
       });
-      expect(await w.service.confirmedFor(third)).not.toBeNull();
+
+      const { user, secret } = await legacy();
+      const kept = await profiles.findOneByOrFail({ userId: user });
+      const { user: next } = staff(w);
+      expect((await send('POST', '', { id: kept.id, userId: next })).status).toBe(409);
+      // Nor is an enrolment switched off this way.
+      expect((await send('PUT', `/${kept.id}`, { twoFactorEnabled: false })).status).toBe(200);
+      expect(await profiles.findOneByOrFail({ id: kept.id })).toMatchObject({
+        userId: user,
+        twoFactorEnabled: true,
+        twoFactorSecret: secret,
+      });
+    });
+
+    it('does not give a profile away that another request has just given away', async () => {
+      const { user } = staff(w);
+      const { id } = await profiles.save({ userId: user } as any);
+      const { user: first } = staff(w);
+      const { user: second } = staff(w);
+      const theirs = { twoFactorEnabled: true, twoFactorSecret: new Secret({ size: 20 }).base32 };
+      before(profiles, 'update', () => profiles.update(id, { userId: first, ...theirs }));
+      await expect(w.app.get(AgentService).update(id, { userId: second })).rejects.toMatchObject({
+        status: 409,
+      });
+      expect(await profiles.findOneByOrFail({ id })).toMatchObject({ userId: first, ...theirs });
     });
 
     it('does not give a profile away while the enrolment on it cannot be moved', async () => {
@@ -1377,6 +1415,47 @@ describe('two-factor with a query cache that is always on', () => {
         }
         expect(await rows()).toEqual(stored);
       }
+    } finally {
+      await source.destroy();
+    }
+  });
+
+  it('gives a profile away by its owner now, and without the two-factor table', async () => {
+    const nest = await bootEscalatedModule({
+      database: {
+        type: 'better-sqlite3',
+        database: ':memory:',
+        cache: { alwaysEnabled: true, duration: 600_000 },
+      },
+      escalated: { twoFactor: { secret: KEY } },
+    });
+    const source = nest.get(DataSource);
+    await source.initialize();
+    await source.synchronize();
+    try {
+      const agents = nest.get(AgentService);
+      const service = nest.get(TwoFactorService);
+      const profiles = source.getRepository(AgentProfile);
+      const { id } = await profiles.save({ userId: 1 } as any);
+      await agents.findById(id);
+      // Cached above as the profile of user 1.
+      await profiles.update(id, {
+        userId: 2,
+        twoFactorEnabled: true,
+        twoFactorSecret: new Secret({ size: 20 }).base32,
+      });
+      await agents.update(id, { userId: 3 });
+      expect(await service.confirmedFor(2)).not.toBeNull();
+      expect(await service.confirmedFor(3)).toBeNull();
+
+      const runner = source.createQueryRunner();
+      await runner.dropTable(source.getMetadata(TwoFactor).tablePath);
+      await runner.release();
+      await agents.update(id, { userId: 4, displayName: 'Next' });
+      expect(await profiles.findOne({ where: { id }, cache: false })).toMatchObject({
+        userId: 4,
+        displayName: 'Next',
+      });
     } finally {
       await source.destroy();
     }
