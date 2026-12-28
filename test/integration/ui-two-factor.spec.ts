@@ -355,7 +355,16 @@ describe('two-factor switched on', () => {
     expect(new Set(moved.map((enrolment) => enrolment?.id)).size).toBe(1);
 
     const other = staff(w);
-    await Promise.all([1, 2].map(() => w.service.setup(other.user, 'user@example.com')));
+    const setups = await Promise.allSettled(
+      [1, 2].map(() => w.service.setup(other.user, 'user@example.com')),
+    );
+    const shown = setups.flatMap((setup) => (setup.status === 'fulfilled' ? [setup.value] : []));
+    const refused = setups.flatMap((setup) => (setup.status === 'rejected' ? [setup.reason] : []));
+    expect(shown.length).toBeGreaterThan(0);
+    refused.forEach((reason) => expect(reason.getStatus()).toBe(409));
+    // On a slower database one may start after the other, and replace it.
+    const kept = w.service.recoveryCodes((await w.service.pendingFor(other.user))!);
+    expect(shown.map((setup) => setup.recovery_codes)).toContainEqual(kept);
     expect(await w.source.getRepository(TwoFactor).countBy({ userId: other.user })).toBe(1);
   });
 
@@ -377,16 +386,17 @@ describe('two-factor switched on', () => {
 
     const { user } = staff(w);
     await legacy(user);
-    const failing = {
-      afterInsert(event: any) {
-        if (event.metadata.target === TwoFactor) throw new Error('after the insert');
-      },
-    };
-    w.source.subscribers.push(failing);
+    const store = (w.service as any).storeWhileEnabled.bind(w.service);
+    const failing = jest
+      .spyOn(w.service as any, 'storeWhileEnabled')
+      .mockImplementationOnce(async (profile) => {
+        await store(profile);
+        throw new Error('after the insert');
+      });
     try {
       expect(await w.service.confirmedFor(user)).not.toBeNull();
     } finally {
-      w.source.subscribers.splice(w.source.subscribers.indexOf(failing), 1);
+      failing.mockRestore();
     }
     await cleared(user);
 
@@ -435,12 +445,32 @@ describe('two-factor switched on', () => {
       });
     }
 
+    /** Runs `other` once, after the next request that moves an enrolment has read the profile. */
+    function afterReadingTheProfile(other: () => unknown) {
+      const service = w.service as any;
+      const stored = service.stored.bind(service);
+      let done = false;
+      jest.spyOn(service, 'stored').mockImplementation(async (entity: any, where: any) => {
+        const found = await stored(entity, where);
+        if (entity === AgentProfile && !done) {
+          done = true;
+          await other();
+        }
+        return found;
+      });
+    }
+
     it('does not bring back an enrolment that was moved and removed meanwhile', async () => {
       const { user } = await legacy();
-      before(enrolments, 'save', async () => {
+      afterReadingTheProfile(async () => {
         const moved = (await w.service.confirmedFor(user))!;
         expect(await w.service.useRecoveryCode(moved, 'OLD1-OLD2')).toBe(true);
-        await w.service.disableOwn(user, () => undefined);
+        await w.service.reset(user);
+        // Were it stored again now, the used code would pass once more, and keep it.
+        before(profiles, 'update', async () => {
+          const again = await w.service.confirmedFor(user);
+          if (again) await w.service.useRecoveryCode(again, 'OLD1-OLD2');
+        });
       });
       expect(await w.service.confirmedFor(user)).toBeNull();
       expect(await enrolments.countBy({ userId: user })).toBe(0);
@@ -448,26 +478,51 @@ describe('two-factor switched on', () => {
 
     it('keeps the enrolment when a second request finds it already moved', async () => {
       const { user } = await legacy();
-      let second: Promise<TwoFactor | null>;
-      let release: () => void;
-      const held = new Promise<void>((resolve) => (release = resolve));
-      // The second one has read the profile; the first then stores the enrolment and stops there.
-      before(enrolments, 'save', async () => {
-        await new Promise<void>((stored) => {
-          before(profiles, 'update', () => {
-            stored();
-            return held;
-          });
-          second = w.service.confirmedFor(user);
-        });
+      let first: TwoFactor | null = null;
+      afterReadingTheProfile(async () => {
+        first = await w.service.confirmedFor(user);
       });
-      const found = await w.service.confirmedFor(user);
-      release!();
-      expect(found).not.toBeNull();
-      expect((await second!)?.id).toBe(found!.id);
+      expect((await w.service.confirmedFor(user))?.id).toBe(first!.id);
       expect(await enrolments.countBy({ userId: user })).toBe(1);
       expect((await profiles.findOneByOrFail({ userId: user })).twoFactorSecret).toBeNull();
     });
+
+    it.each(['reset', 'disableOwn'] as const)(
+      'has no enrolment after %s, whatever happens at the same moment',
+      async (removal) => {
+        const pause = () => new Promise((resolve) => setTimeout(resolve, Math.random() * 4));
+        const signIn = async (user: number) => {
+          await pause();
+          const enrolment = await w.service.confirmedFor(user);
+          if (enrolment) await w.service.useRecoveryCode(enrolment, 'OLD1-OLD2');
+        };
+        const remove = async (user: number) => {
+          await pause();
+          if (removal === 'reset') return w.service.reset(user);
+          return w.service.disableOwn(user, () => undefined);
+        };
+        let removed = 0;
+        for (let round = 0; round < 200; round += 1) {
+          const { user } = await legacy();
+          const [last, ...others] = await Promise.allSettled([
+            remove(user),
+            signIn(user),
+            signIn(user),
+            signIn(user),
+          ]);
+          expect(others.map((other) => other.status)).toEqual(Array(3).fill('fulfilled'));
+          if (last.status === 'rejected') {
+            expect(last.reason.getStatus()).toBe(409);
+            continue;
+          }
+          removed += 1;
+          expect(await enrolments.countBy({ userId: user })).toBe(0);
+          expect(await w.service.confirmedFor(user)).toBeNull();
+        }
+        expect(removed).toBeGreaterThan(150);
+      },
+      60_000,
+    );
 
     it('keeps the enrolment when a sign-in clears the profile first', async () => {
       for (const recover of [true, false]) {
@@ -480,8 +535,8 @@ describe('two-factor switched on', () => {
               : await w.service.verifyAndConsume(moved, code(secret)),
           ).toBe(true);
         });
+        expect(await w.service.confirmedFor(user)).not.toBeNull();
         const kept = (await w.service.confirmedFor(user))!;
-        expect(kept).not.toBeNull();
         expect(w.service.recoveryCodes(kept)).toHaveLength(recover ? 1 : 2);
       }
     });
@@ -498,19 +553,30 @@ describe('two-factor switched on', () => {
       expect(await enrolments.findOneByOrFail({ userId: user })).toEqual(shown!);
     });
 
-    it('tries a setup again after a conflict, also when the other one is gone by then', async () => {
-      const { user } = staff(w);
-      const save = enrolments.save.bind(enrolments) as any;
-      jest.spyOn(enrolments, 'save').mockImplementationOnce(async (...args: any[]) => {
-        await w.service.setup(user, 'user@example.com');
-        try {
-          return await save(...args);
-        } finally {
-          await w.service.disable(user);
-        }
-      });
-      const { recovery_codes } = await w.service.setup(user, 'user@example.com');
-      expect(w.service.recoveryCodes((await w.service.pendingFor(user))!)).toEqual(recovery_codes);
+    it('keeps the setup that was stored first, and asks the other to try again', async () => {
+      const browser = staff(w);
+      const post = (json: boolean) =>
+        browser.request('/escalated/admin/settings/two-factor/setup', { body: {}, json });
+      for (const json of [true, false]) {
+        let shown: string[] = [];
+        before(enrolments, 'save', async () => {
+          shown = (await w.service.setup(browser.user, 'user@example.com')).recovery_codes;
+        });
+        const res = await post(json);
+        expect(res.status).toBe(json ? 409 : 303);
+        const message = json
+          ? (await res.json()).message
+          : (await browser.page('/escalated/admin/settings/two-factor')).props.flash.error;
+        expect(message).toBe(
+          'Another two-factor setup was started at the same moment. Please try again.',
+        );
+        const kept = (await w.service.pendingFor(browser.user))!;
+        expect(w.service.recoveryCodes(kept)).toEqual(shown);
+      }
+      // One after the other, the newer one replaces it.
+      const { recovery_codes } = await (await post(true)).json();
+      const pending = (await w.service.pendingFor(browser.user))!;
+      expect(w.service.recoveryCodes(pending)).toEqual(recovery_codes);
     });
   });
 

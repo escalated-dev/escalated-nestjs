@@ -20,8 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Turning two-factor off needs an authenticator or recovery code, on the settings page and for API clients. It shares the challenge's limit of 5 attempts per user per minute. An unfinished setup is still removed without a code.
 - A recovery code can be used only once, also by two sign-ins at the same moment.
 - Two-factor checks read the enrolment from the primary database and past TypeORM's query cache, so an enrolment confirmed a moment ago is always asked for.
-- Moving a two-factor enrolment from the agent profile always clears the unsealed secret there. One left by an interrupted move is cleared at the next sign-in with a code.
-- Confirming a two-factor setup that a newer setup has just replaced is refused.
+- Moving a two-factor enrolment from the agent profile always clears the unsealed secret there. One left by an interrupted move is cleared at the next sign-in with a code. Turning two-factor off or resetting it at the same moment no longer lets the old enrolment come back.
+- Confirming a two-factor setup that a newer setup has just replaced is refused. Of two setups started at the same moment, one is kept and the other gets a 409 to try again.
 
 ### Upgrading
 
