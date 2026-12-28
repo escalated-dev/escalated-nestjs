@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Update the published `@escalated-dev/escalated` UI assets together with this version. Older ones do not ask for the code that turning two-factor off now needs.
 - For code that calls `TwoFactorService` itself: `setup` throws a `ConflictException` when another setup was started at the same moment, `confirmedFor` throws when an enrolment on the agent profile cannot be moved, and every method except `confirmedFor` and `isEnabled` throws without a user ID. `disable` and `reset` still need no code. `TwoFactorController.disable` takes the body first.
-- `AgentService.create` and `update`, and `POST` and `PUT /admin/agents`, ignore `twoFactorEnabled`, `twoFactorSecret` and `twoFactorRecoveryCodes`. Users enrol themselves, and `TwoFactorService.reset(userId)` removes an enrolment. `create` answers 409 for an `id` that exists instead of changing that profile, and `update` answers 409 when the profile is given to another user while someone else does the same.
+- `AgentService.create` and `update`, and `POST` and `PUT /admin/agents`, ignore `twoFactorEnabled`, `twoFactorSecret` and `twoFactorRecoveryCodes`. Users enrol themselves, and `TwoFactorService.reset(userId)` removes an enrolment. `create` ignores an `id`, so it never changes an existing profile, and answers 409 when the user already has one, and `update` answers 409 when the profile is given to another user while someone else does the same.
 
 ### Documentation
 

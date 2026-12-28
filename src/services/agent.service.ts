@@ -7,7 +7,7 @@ import { Skill } from '../entities/skill.entity';
 import { AgentSkill } from '../entities/agent-skill.entity';
 import { Ticket } from '../entities/ticket.entity';
 import { UserId } from '../config/user-id-column';
-import { TwoFactorService } from './two-factor.service';
+import { isUniqueViolation, TwoFactorService } from './two-factor.service';
 
 export interface AgentSkillAssignment {
   skillId: number;
@@ -80,11 +80,13 @@ export class AgentService {
   }
 
   async create(data: Partial<AgentProfile>): Promise<AgentProfile> {
-    if (data.id !== undefined && data.id !== null && (await this.stored(data.id))) {
-      throw new ConflictException(`Agent profile #${data.id} already exists`);
-    }
-    const profile = this.profileRepo.create(withoutTwoFactor(data));
-    const saved = await this.profileRepo.save(profile);
+    // Without an ID, so this always inserts and never changes an existing profile.
+    const { id: _id, ...values } = withoutTwoFactor(data);
+    const profile = this.profileRepo.create(values);
+    const saved = await this.profileRepo.save(profile).catch((error) => {
+      if (!isUniqueViolation(error)) throw error;
+      throw new ConflictException(`User #${data.userId} already has an agent profile`);
+    });
 
     // Create capacity record
     await this.capacityRepo.save({
@@ -99,9 +101,10 @@ export class AgentService {
   async update(id: number, data: Partial<AgentProfile>): Promise<AgentProfile> {
     const profile = await this.stored(id);
     if (!profile) throw new NotFoundException(`Agent profile #${id} not found`);
-    const changes = withoutTwoFactor(data);
+    // An unchanged user is not written: another request may give the profile away now.
+    const { userId: next, ...changes } = withoutTwoFactor(data);
     const { userId } = profile;
-    if (changes.userId !== undefined && String(changes.userId) !== String(userId)) {
+    if (next !== undefined && String(next) !== String(userId)) {
       // What an earlier version kept here for the previous user is moved to their own
       // enrolment first, and is never handed to the next one.
       const enrolled = profile.twoFactorEnabled && profile.twoFactorSecret;
@@ -110,6 +113,7 @@ export class AgentService {
         { id, userId },
         {
           ...changes,
+          userId: next,
           twoFactorEnabled: false,
           twoFactorSecret: null as any,
           twoFactorRecoveryCodes: null as any,

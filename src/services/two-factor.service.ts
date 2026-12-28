@@ -42,7 +42,7 @@ function truthy(value: unknown): boolean {
 }
 
 /** Whether a write was refused by a unique constraint (PostgreSQL, MySQL and MariaDB, SQLite). */
-function isUniqueViolation(error: unknown): boolean {
+export function isUniqueViolation(error: unknown): boolean {
   if (!(error instanceof QueryFailedError)) return false;
   const { code, message } = error.driverError as { code?: string; message?: string };
   return (
@@ -176,7 +176,11 @@ export class TwoFactorService {
     if (step === null) return false;
     // Only advance from the step read, so two requests with one code cannot both pass.
     const result = await this.enrolments.update(
-      exactly({ id: enrolment.id, lastUsedStep: Or(IsNull(), LessThan(step)) }),
+      exactly({
+        id: enrolment.id,
+        userId: enrolment.userId,
+        lastUsedStep: Or(IsNull(), LessThan(step)),
+      }),
       { lastUsedStep: step },
     );
     if (result.affected !== 1) return false;
@@ -195,7 +199,11 @@ export class TwoFactorService {
       const recoveryCodes = this.seal(JSON.stringify(codes));
       // Only replace the codes read, so two requests with one code cannot both pass.
       const result = await this.enrolments.update(
-        exactly({ id: enrolment.id, recoveryCodes: current.recoveryCodes! }),
+        exactly({
+          id: enrolment.id,
+          userId: enrolment.userId,
+          recoveryCodes: current.recoveryCodes!,
+        }),
         { recoveryCodes },
       );
       if (result.affected === 1) {
@@ -203,7 +211,7 @@ export class TwoFactorService {
         await this.finishMove(enrolment);
         return true;
       }
-      current = await this.stored(TwoFactor, { id: enrolment.id });
+      current = await this.stored(TwoFactor, { id: enrolment.id, userId: enrolment.userId });
     }
     return false;
   }

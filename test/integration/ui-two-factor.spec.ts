@@ -3,7 +3,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import session from 'express-session';
 import { Secret, TOTP } from 'otpauth';
 import { DataSource, Repository } from 'typeorm';
-import { AgentProfile, EscalatedSettings, TwoFactor } from '../../src/entities';
+import { AgentProfile, Department, EscalatedSettings, TwoFactor } from '../../src/entities';
 import { ApiTokenGuard } from '../../src/guards/api-token.guard';
 import { AgentService } from '../../src/services/agent.service';
 import { ApiTokenService } from '../../src/services/api-token.service';
@@ -589,7 +589,8 @@ describe('two-factor switched on', () => {
       const { user, secret } = await legacy();
       const kept = await profiles.findOneByOrFail({ userId: user });
       const { user: next } = staff(w);
-      expect((await send('POST', '', { id: kept.id, userId: next })).status).toBe(409);
+      expect((await send('POST', '', { id: kept.id, userId: next })).status).toBe(201);
+      expect((await profiles.findOneByOrFail({ userId: next })).id).not.toBe(kept.id);
       // Nor is an enrolment switched off this way.
       expect((await send('PUT', `/${kept.id}`, { twoFactorEnabled: false })).status).toBe(200);
       expect(await profiles.findOneByOrFail({ id: kept.id })).toMatchObject({
@@ -597,6 +598,58 @@ describe('two-factor switched on', () => {
         twoFactorEnabled: true,
         twoFactorSecret: secret,
       });
+    });
+
+    it('creates a profile without changing one stored at the same moment', async () => {
+      const agents = w.app.get(AgentService);
+      const { user: other } = staff(w);
+      const { user } = staff(w);
+      const last = await profiles.save({ userId: staff(w).user } as any);
+      const id = last.id + 100_000;
+      before(profiles, 'save', async () => {
+        const stored = await profiles.save({ userId: other } as any);
+        await profiles.update(stored.id, { id });
+      });
+      const department = await w.source
+        .getRepository(Department)
+        .save({ name: `Team ${user}`, slug: `team-${user}` } as any);
+      const made = await agents.create({ id, userId: user, departments: [department] });
+      expect(made).toMatchObject({ userId: user, isActive: true, chatStatus: 'offline' });
+      expect(made.departments.map((each) => each.id)).toEqual([department.id]);
+      expect(await profiles.findOneByOrFail({ id })).toMatchObject({ userId: other });
+
+      await expect(agents.create({ userId: user })).rejects.toMatchObject({ status: 409 });
+      expect(await profiles.countBy({ userId: user })).toBe(1);
+    });
+
+    it('does not take a profile back when its user is sent unchanged', async () => {
+      const { user } = staff(w);
+      const { user: next } = staff(w);
+      const { id } = await profiles.save({ userId: user } as any);
+      before(profiles, 'update', () => profiles.update(id, { userId: next }));
+      await w.app.get(AgentService).update(id, { userId: user, displayName: 'New name' });
+      expect(await profiles.findOneByOrFail({ id })).toMatchObject({
+        userId: next,
+        displayName: 'New name',
+      });
+    });
+
+    it("uses up nothing for an enrolment that is not the given user's", async () => {
+      const { user: other } = await legacy();
+      const { user, secret } = await legacy();
+      const enrolment = (await w.service.confirmedFor(user))!;
+      const rows = async () => [
+        await enrolments.findOneByOrFail({ userId: user }),
+        await profiles.findOneByOrFail({ userId: other }),
+      ];
+      const stored = await rows();
+      const mixed = { ...enrolment, userId: other } as TwoFactor;
+      expect(await w.service.verifyAndConsume(mixed, code(secret))).toBe(false);
+      expect(await w.service.useRecoveryCode(mixed, 'OLD1-OLD2')).toBe(false);
+      const nobody = { ...enrolment, userId: undefined } as any;
+      await expect(w.service.verifyAndConsume(nobody, code(secret))).rejects.toThrow('is missing');
+      await expect(w.service.useRecoveryCode(nobody, 'OLD1-OLD2')).rejects.toThrow('is missing');
+      expect(await rows()).toEqual(stored);
     });
 
     it('does not give a profile away that another request has just given away', async () => {
