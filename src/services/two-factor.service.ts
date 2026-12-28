@@ -207,14 +207,39 @@ export class TwoFactorService {
   }
 
   /**
-   * The user's confirmed enrolment, or null. An enrolment made on the agent
-   * profile before this table existed is moved here, sealed, on first use.
+   * The user's confirmed enrolment, or null when there certainly is none; throws
+   * when that is unclear. An enrolment made on the agent profile before this table
+   * existed is moved here, sealed, on first use.
    */
   async confirmedFor(userId: UserId | null | undefined): Promise<TwoFactor | null> {
     if (userId === null || userId === undefined || userId === '') return null;
-    const found = await this.stored(TwoFactor, { userId, confirmedAt: Not(IsNull()) });
-    if (found) return found;
-    return this.adoptLegacy(userId);
+    let failure: unknown;
+    for (let attempt = 0; ; attempt += 1) {
+      // The profile first: a move stores the enrolment before it clears the profile, so an
+      // enrolment that is gone from the profile is found here, unless it was removed.
+      const profile = await this.stored(AgentProfile, { userId });
+      const enrolment = await this.stored(TwoFactor, { userId, confirmedAt: Not(IsNull()) });
+      if (enrolment) {
+        if (attempt > 0) {
+          await this.clearProfile(userId, true);
+          this.logger.log(`Moved user ${userId}'s two-factor enrolment to escalated_two_factor.`);
+        }
+        return enrolment;
+      }
+      if (!profile?.twoFactorEnabled || !profile.twoFactorSecret) return null;
+      if (attempt === 3) {
+        throw (
+          failure ??
+          new ConflictException('Two-factor authentication has changed. Please try again.')
+        );
+      }
+      try {
+        await this.storeWhileEnabled(profile);
+      } catch (error) {
+        // Mostly because another request has just stored it: look again.
+        failure = error;
+      }
+    }
   }
 
   async pendingFor(userId: UserId): Promise<TwoFactor | null> {
@@ -229,13 +254,13 @@ export class TwoFactorService {
     userId: UserId,
     label: string,
   ): Promise<{ qr_uri: string; recovery_codes: string[] }> {
+    // Read before anything else, and the only one replaced: a newer one may already be shown.
+    const older = await this.stored(TwoFactor, { userId });
     if (await this.confirmedFor(userId)) {
       throw new BadRequestException(
         'Two-factor authentication is already enabled. Disable it first to set it up again.',
       );
     }
-    // Only the one stored before this request: a newer one may already be shown.
-    const older = await this.pendingFor(userId);
     if (older) await this.enrolments.delete({ id: older.id, confirmedAt: IsNull() });
     const secret = this.generateSecret();
     const recoveryCodes = this.generateRecoveryCodes();
@@ -338,7 +363,7 @@ export class TwoFactorService {
 
   /** Removes a user's enrolment without a code (a reset for a lost device). */
   async disable(userId: UserId): Promise<void> {
-    // First, so that it cannot be moved again: see `adoptLegacy`.
+    // First, so that it cannot be moved again: see `storeWhileEnabled`.
     await this.clearProfile(userId, true);
     await this.enrolments.delete({ userId });
   }
@@ -389,36 +414,11 @@ export class TwoFactorService {
   }
 
   /**
-   * Moves an enrolment that an earlier version kept on the agent profile. A removal
-   * clears the profile before it deletes the enrolment, and storing it needs the
-   * profile to be enabled still. So a removal either comes first, and nothing is
-   * stored, or finds the enrolment stored here.
-   */
-  private async adoptLegacy(userId: UserId): Promise<TwoFactor | null> {
-    const profile = await this.stored(AgentProfile, { userId });
-    if (!profile?.twoFactorEnabled || !profile.twoFactorSecret) return null;
-    let failure: unknown;
-    try {
-      await this.storeWhileEnabled(profile);
-    } catch (error) {
-      // Mostly because another request has just stored it.
-      failure = error;
-    }
-    const enrolment = await this.stored(TwoFactor, { userId, confirmedAt: Not(IsNull()) });
-    if (!enrolment) {
-      if (failure && (await this.stored(AgentProfile, { userId }))?.twoFactorEnabled) throw failure;
-      // Moved and removed by other requests since the profile was read.
-      return null;
-    }
-    await this.clearProfile(userId, true);
-    this.logger.log(`Moved user ${userId}'s two-factor enrolment to escalated_two_factor.`);
-    return enrolment;
-  }
-
-  /**
    * Stores the enrolment read from an agent profile, in one statement that does
-   * nothing unless the profile is still enabled. It locks the profile until the
-   * enrolment is stored, so that a removal waits for it (SQLite writes one at a time).
+   * nothing unless the profile is still enabled and still the same user's. It locks
+   * the profile until the enrolment is stored (SQLite writes one at a time). A removal
+   * clears the profile before it deletes the enrolment, so it either comes first, and
+   * nothing is stored, or waits and finds the enrolment stored here.
    */
   private async storeWhileEnabled(profile: AgentProfile): Promise<void> {
     const { connection } = this.enrolments.manager;
@@ -437,12 +437,14 @@ export class TwoFactorService {
         .addSelect(':secret', 'secret')
         .addSelect(':recoveryCodes', 'recovery_codes')
         .addSelect(':confirmedAt', 'confirmed_at')
-        .where('profile.id = :id AND profile.twoFactorEnabled = :enabled')
+        .where('profile.id = :id AND profile.userId = :userId')
+        .andWhere('profile.twoFactorEnabled = :enabled')
         .setParameters({
           secret: this.seal(profile.twoFactorSecret),
           recoveryCodes: this.seal(JSON.stringify(profile.twoFactorRecoveryCodes ?? [])),
           confirmedAt: driver.preparePersistentValue(new Date(), confirmedAt),
           id: profile.id,
+          userId: profile.userId,
           enabled: true,
         });
       if (!/sqlite|sqljs/.test(connection.options.type)) enabled.setLock('pessimistic_read');

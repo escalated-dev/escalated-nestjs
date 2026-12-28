@@ -445,24 +445,19 @@ describe('two-factor switched on', () => {
       });
     }
 
-    /** Runs `other` once, after the next request that moves an enrolment has read the profile. */
-    function afterReadingTheProfile(other: () => unknown) {
+    /** Runs `other` once, before the next request stores the enrolment it read on the profile. */
+    function beforeStoring(other: () => unknown) {
       const service = w.service as any;
-      const stored = service.stored.bind(service);
-      let done = false;
-      jest.spyOn(service, 'stored').mockImplementation(async (entity: any, where: any) => {
-        const found = await stored(entity, where);
-        if (entity === AgentProfile && !done) {
-          done = true;
-          await other();
-        }
-        return found;
+      const store = service.storeWhileEnabled.bind(service);
+      jest.spyOn(service, 'storeWhileEnabled').mockImplementationOnce(async (profile) => {
+        await other();
+        return store(profile);
       });
     }
 
     it('does not bring back an enrolment that was moved and removed meanwhile', async () => {
       const { user } = await legacy();
-      afterReadingTheProfile(async () => {
+      beforeStoring(async () => {
         const moved = (await w.service.confirmedFor(user))!;
         expect(await w.service.useRecoveryCode(moved, 'OLD1-OLD2')).toBe(true);
         await w.service.reset(user);
@@ -479,13 +474,85 @@ describe('two-factor switched on', () => {
     it('keeps the enrolment when a second request finds it already moved', async () => {
       const { user } = await legacy();
       let first: TwoFactor | null = null;
-      afterReadingTheProfile(async () => {
+      beforeStoring(async () => {
         first = await w.service.confirmedFor(user);
       });
       expect((await w.service.confirmedFor(user))?.id).toBe(first!.id);
       expect(await enrolments.countBy({ userId: user })).toBe(1);
       expect((await profiles.findOneByOrFail({ userId: user })).twoFactorSecret).toBeNull();
     });
+
+    it.each([true, false].flatMap((fails) => [1, 2, 3, 4].map((read) => [read, fails] as const)))(
+      'finds an enrolment moved after read %i of another request (its own insert fails: %s)',
+      async (read, fails) => {
+        const { user } = await legacy();
+        const service = w.service as any;
+        const stored = service.stored.bind(service);
+        const store = service.storeWhileEnabled.bind(service);
+        let reads = 0;
+        let moving = false;
+        jest.spyOn(service, 'stored').mockImplementation(async (...args: any[]) => {
+          const found = await stored(...args);
+          if (!moving && (reads += 1) === read) {
+            moving = true;
+            expect(await w.service.confirmedFor(user)).not.toBeNull();
+            moving = false;
+          }
+          return found;
+        });
+        jest.spyOn(service, 'storeWhileEnabled').mockImplementation(async (profile) => {
+          if (fails && !moving) throw new Error('connection lost');
+          return store(profile);
+        });
+        expect(await w.service.confirmedFor(user)).not.toBeNull();
+      },
+    );
+
+    it('fails while the enrolment on the profile cannot be stored', async () => {
+      const { user } = await legacy();
+      jest
+        .spyOn(w.service as any, 'storeWhileEnabled')
+        .mockRejectedValue(new Error('connection lost'));
+      await expect(w.service.confirmedFor(user)).rejects.toThrow('connection lost');
+    });
+
+    it('does not store the credentials read for a user the profile was given to since', async () => {
+      const { user, secret } = await legacy();
+      const { user: next } = staff(w);
+      const theirs = new Secret({ size: 20 }).base32;
+      beforeStoring(() =>
+        profiles.update({ userId: user }, { userId: next, twoFactorSecret: theirs }),
+      );
+      expect(await w.service.confirmedFor(user)).toBeNull();
+      expect(await enrolments.countBy({ userId: next })).toBe(0);
+      const moved = (await w.service.confirmedFor(next))!;
+      expect(w.service.acceptedStep(moved, code(secret))).toBeNull();
+      expect(w.service.acceptedStep(moved, code(theirs))).not.toBeNull();
+    });
+
+    it('never lets a request in while an enrolment is moved, even when inserts fail', async () => {
+      const service = w.service as any;
+      const store = service.storeWhileEnabled.bind(service);
+      let inserts = 0;
+      jest.spyOn(service, 'storeWhileEnabled').mockImplementation(async (profile) => {
+        if ((inserts += 1) % 2) throw new Error('connection lost');
+        return store(profile);
+      });
+      const pause = () => new Promise((resolve) => setTimeout(resolve, Math.random() * 4));
+      for (let round = 0; round < 200; round += 1) {
+        const { user } = await legacy();
+        const answers = await Promise.allSettled(
+          [1, 2, 3, 4].map(async () => {
+            await pause();
+            return w.service.confirmedFor(user);
+          }),
+        );
+        for (const answer of answers) {
+          if (answer.status === 'fulfilled') expect(answer.value).not.toBeNull();
+          else expect(answer.reason.message).toBe('connection lost');
+        }
+      }
+    }, 60_000);
 
     it.each(['reset', 'disableOwn'] as const)(
       'has no enrolment after %s, whatever happens at the same moment',
@@ -551,6 +618,25 @@ describe('two-factor switched on', () => {
       });
       await expect(w.service.setup(user, 'user@example.com')).rejects.toThrow('connection lost');
       expect(await enrolments.findOneByOrFail({ userId: user })).toEqual(shown!);
+    });
+
+    it('keeps a setup stored after another one looked for a confirmed enrolment', async () => {
+      const { user } = staff(w);
+      const confirmedFor = w.service.confirmedFor.bind(w.service);
+      for (const older of [false, true]) {
+        if (older) await w.service.setup(user, 'user@example.com');
+        let shown: string[] = [];
+        jest.spyOn(w.service, 'confirmedFor').mockImplementationOnce(async (id) => {
+          const none = await confirmedFor(id);
+          shown = (await w.service.setup(user, 'user@example.com')).recovery_codes;
+          return none;
+        });
+        await expect(w.service.setup(user, 'user@example.com')).rejects.toMatchObject({
+          status: 409,
+        });
+        const kept = (await w.service.pendingFor(user))!;
+        expect(w.service.recoveryCodes(kept)).toEqual(shown);
+      }
     });
 
     it('keeps the setup that was stored first, and asks the other to try again', async () => {
