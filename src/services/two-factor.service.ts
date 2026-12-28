@@ -220,21 +220,25 @@ export class TwoFactorService {
         );
       }
       await this.enrolments.delete({ userId, confirmedAt: IsNull() });
+      const pending = this.enrolments.create({
+        userId,
+        secret: this.seal(secret),
+        recoveryCodes: this.seal(JSON.stringify(recoveryCodes)),
+        confirmedAt: null,
+        lastUsedStep: null,
+      });
       try {
-        await this.enrolments.save(
-          this.enrolments.create({
-            userId,
-            secret: this.seal(secret),
-            recoveryCodes: this.seal(JSON.stringify(recoveryCodes)),
-            confirmedAt: null,
-            lastUsedStep: null,
-          }),
-          { transaction: false },
-        );
+        await this.enrolments.save(pending, { transaction: false });
         return { qr_uri: this.qrUri(secret, label), recovery_codes: recoveryCodes };
       } catch (error) {
+        const found = await this.stored(TwoFactor, { userId });
+        if (found?.secret === pending.secret) {
+          // Stored before the error: nobody has seen this setup.
+          await this.enrolments.delete({ id: found.id, confirmedAt: IsNull() });
+          throw error;
+        }
         // Another setup was stored, or confirmed, at the same moment: look again once.
-        if (attempt > 1) throw error;
+        if (!found || attempt > 1) throw error;
       }
     }
   }
@@ -266,8 +270,7 @@ export class TwoFactorService {
     verify: (enrolment: TwoFactor) => void | Promise<void>,
   ): Promise<void> {
     // Moves an enrolment still on the agent profile here, so it needs a code too.
-    await this.confirmedFor(userId);
-    const first = await this.stored(TwoFactor, { userId });
+    const first = (await this.confirmedFor(userId)) ?? (await this.stored(TwoFactor, { userId }));
     if (!first) return this.clearProfile(userId, false);
     let enrolment = first;
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -362,26 +365,43 @@ export class TwoFactorService {
   private async adoptLegacy(userId: UserId): Promise<TwoFactor | null> {
     const profile = await this.stored(AgentProfile, { userId });
     if (!profile?.twoFactorEnabled || !profile.twoFactorSecret) return null;
+    const sealed = {
+      secret: this.seal(profile.twoFactorSecret),
+      recoveryCodes: this.seal(JSON.stringify(profile.twoFactorRecoveryCodes ?? [])),
+    };
     let enrolment: TwoFactor;
     try {
       enrolment = await this.enrolments.save(
-        this.enrolments.create({
-          userId,
-          secret: this.seal(profile.twoFactorSecret),
-          recoveryCodes: this.seal(JSON.stringify(profile.twoFactorRecoveryCodes ?? [])),
-          confirmedAt: new Date(),
-          lastUsedStep: null,
-        }),
+        this.enrolments.create({ userId, ...sealed, confirmedAt: new Date(), lastUsedStep: null }),
         // One insert: no transaction to roll back on a connection shared with other requests.
         { transaction: false },
       );
     } catch (error) {
-      // Another request moved it at the same moment, or it was stored before the error.
       const moved = await this.stored(TwoFactor, { userId, confirmedAt: Not(IsNull()) });
       if (!moved) throw error;
+      // Another request moved it at the same moment, and clears the profile itself.
+      if (moved.secret !== sealed.secret) return moved;
+      // Stored by this request before the error.
       enrolment = moved;
     }
-    await this.clearProfile(userId, true);
+    const cleared = await this.profiles.update(
+      { id: profile.id, twoFactorEnabled: true, twoFactorSecret: profile.twoFactorSecret },
+      {
+        twoFactorEnabled: false,
+        twoFactorSecret: null as any,
+        twoFactorRecoveryCodes: null as any,
+      },
+    );
+    if (cleared.affected === 0) {
+      // Moved, and removed again, by other requests since the profile was read: what was
+      // stored here is out of date. Once a sign-in has used a code of it, it is kept.
+      await this.enrolments.delete({
+        id: enrolment.id,
+        lastUsedStep: IsNull(),
+        recoveryCodes: sealed.recoveryCodes,
+      });
+      return this.confirmedFor(userId);
+    }
     this.logger.log(`Moved user ${userId}'s two-factor enrolment to escalated_two_factor.`);
     return enrolment;
   }

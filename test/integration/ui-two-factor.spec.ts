@@ -405,6 +405,128 @@ describe('two-factor switched on', () => {
     }
   });
 
+  describe('moving an enrolment while other requests change it', () => {
+    let enrolments: Repository<TwoFactor>;
+    let profiles: Repository<AgentProfile>;
+    beforeAll(() => {
+      enrolments = w.app.get(getRepositoryToken(TwoFactor));
+      profiles = w.app.get(getRepositoryToken(AgentProfile));
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    async function legacy() {
+      const { user } = staff(w);
+      const secret = new Secret({ size: 20 }).base32;
+      await profiles.save({
+        userId: user,
+        twoFactorEnabled: true,
+        twoFactorSecret: secret,
+        twoFactorRecoveryCodes: ['OLD1-OLD2', 'OLD3-OLD4'],
+      } as any);
+      return { user, secret };
+    }
+
+    /** Runs `other` once, just before the next call of `method`. */
+    function before(repository: Repository<any>, method: 'save' | 'update', other: () => unknown) {
+      const original = (repository[method] as any).bind(repository);
+      jest.spyOn(repository, method).mockImplementationOnce(async (...args: any[]) => {
+        await other();
+        return original(...args);
+      });
+    }
+
+    it('does not bring back an enrolment that was moved and removed meanwhile', async () => {
+      const { user } = await legacy();
+      before(enrolments, 'save', async () => {
+        const moved = (await w.service.confirmedFor(user))!;
+        expect(await w.service.useRecoveryCode(moved, 'OLD1-OLD2')).toBe(true);
+        await w.service.disableOwn(user, () => undefined);
+      });
+      expect(await w.service.confirmedFor(user)).toBeNull();
+      expect(await enrolments.countBy({ userId: user })).toBe(0);
+    });
+
+    it('keeps the enrolment when a second request finds it already moved', async () => {
+      const { user } = await legacy();
+      let second: Promise<TwoFactor | null>;
+      let release: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      // The second one has read the profile; the first then stores the enrolment and stops there.
+      before(enrolments, 'save', async () => {
+        await new Promise<void>((stored) => {
+          before(profiles, 'update', () => {
+            stored();
+            return held;
+          });
+          second = w.service.confirmedFor(user);
+        });
+      });
+      const found = await w.service.confirmedFor(user);
+      release!();
+      expect(found).not.toBeNull();
+      expect((await second!)?.id).toBe(found!.id);
+      expect(await enrolments.countBy({ userId: user })).toBe(1);
+      expect((await profiles.findOneByOrFail({ userId: user })).twoFactorSecret).toBeNull();
+    });
+
+    it('keeps the enrolment when a sign-in clears the profile first', async () => {
+      for (const recover of [true, false]) {
+        const { user, secret } = await legacy();
+        before(profiles, 'update', async () => {
+          const moved = (await w.service.confirmedFor(user))!;
+          expect(
+            recover
+              ? await w.service.useRecoveryCode(moved, 'OLD1-OLD2')
+              : await w.service.verifyAndConsume(moved, code(secret)),
+          ).toBe(true);
+        });
+        const kept = (await w.service.confirmedFor(user))!;
+        expect(kept).not.toBeNull();
+        expect(w.service.recoveryCodes(kept)).toHaveLength(recover ? 1 : 2);
+      }
+    });
+
+    it('moves the secret that is on the profile now', async () => {
+      const { user } = await legacy();
+      const newer = new Secret({ size: 20 }).base32;
+      before(profiles, 'update', () =>
+        w.source.getRepository(AgentProfile).update({ userId: user }, { twoFactorSecret: newer }),
+      );
+      const moved = (await w.service.confirmedFor(user))!;
+      expect(await w.service.verifyAndConsume(moved, code(newer))).toBe(true);
+    });
+  });
+
+  it('leaves nothing behind when a setup fails, and does not try again', async () => {
+    const { user } = staff(w);
+    let inserts = 0;
+    const failing = {
+      afterInsert(event: any) {
+        if (event.metadata.target !== TwoFactor) return;
+        inserts += 1;
+        throw new Error('after the insert');
+      },
+    };
+    w.source.subscribers.push(failing);
+    try {
+      await expect(w.service.setup(user, 'user@example.com')).rejects.toThrow('after the insert');
+    } finally {
+      w.source.subscribers.splice(w.source.subscribers.indexOf(failing), 1);
+    }
+    expect(inserts).toBe(1);
+    expect(await w.source.getRepository(TwoFactor).countBy({ userId: user })).toBe(0);
+
+    const save = jest
+      .spyOn(w.app.get<Repository<TwoFactor>>(getRepositoryToken(TwoFactor)), 'save')
+      .mockRejectedValue(new Error('not stored'));
+    try {
+      await expect(w.service.setup(user, 'user@example.com')).rejects.toThrow('not stored');
+      expect(save).toHaveBeenCalledTimes(1);
+    } finally {
+      save.mockRestore();
+    }
+  });
+
   it('does not let a new setup replace an enrolment confirmed at that moment', async () => {
     const user = staff(w);
     await enrol(w, user.user);
@@ -684,6 +806,25 @@ describe('two-factor switched on', () => {
       const other = await passed();
       await w.service.disableOwn(other.user.user, () => w.service.disable(other.user.user));
       expect(await enrolmentOf(other.user)).toBeNull();
+    });
+
+    it('leaves a setup started after the enrolment to remove was read', async () => {
+      const { user, recovery } = await passed();
+      const confirmedFor = w.service.confirmedFor.bind(w.service);
+      const read = jest.spyOn(w.service, 'confirmedFor').mockImplementationOnce(async (id) => {
+        const found = await confirmedFor(id);
+        await w.service.disable(user.user);
+        await w.service.setup(user.user, 'user@example.com');
+        return found;
+      });
+      try {
+        await expect(w.service.disableOwn(user.user, accept(recovery[0]))).rejects.toThrow(
+          'has changed',
+        );
+      } finally {
+        read.mockRestore();
+      }
+      expect((await enrolmentOf(user))?.confirmedAt).toBeNull();
     });
 
     it('refuses a code that a sign-in uses at the same moment', async () => {
