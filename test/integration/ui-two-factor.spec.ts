@@ -7,6 +7,7 @@ import { AgentProfile, EscalatedSettings, TwoFactor } from '../../src/entities';
 import { ApiTokenGuard } from '../../src/guards/api-token.guard';
 import { ApiTokenService } from '../../src/services/api-token.service';
 import { TwoFactorService } from '../../src/services/two-factor.service';
+import { bootEscalatedModule } from './boot-escalated-module';
 import { bootUi } from './ui-harness';
 
 jest.setTimeout(120000);
@@ -323,6 +324,41 @@ describe('two-factor switched on', () => {
     expect(await w.service.useRecoveryCode(third, recovery[1])).toBe(false);
   });
 
+  it('accepts two different recovery codes at the same moment, and one code once', async () => {
+    const user = staff(w);
+    const { recovery } = await enrol(w, user.user);
+    const [one, two, shared] = await Promise.all(
+      [1, 2, 3].map(async () => (await w.service.confirmedFor(user.user))!),
+    );
+    expect(
+      await Promise.all([
+        w.service.useRecoveryCode(one, recovery[0]),
+        w.service.useRecoveryCode(two, recovery[1]),
+      ]),
+    ).toEqual([true, true]);
+    const same = await Promise.all(
+      [1, 2, 3].map(() => w.service.useRecoveryCode(shared, recovery[2])),
+    );
+    expect(same.filter(Boolean)).toHaveLength(1);
+    const stored = (await w.service.confirmedFor(user.user))!;
+    expect(w.service.recoveryCodes(stored)).toEqual(recovery.slice(3));
+  });
+
+  it('moves an enrolment from the agent profile once, and starts one setup, for overlapping requests', async () => {
+    const user = staff(w);
+    await w.source.getRepository(AgentProfile).save({
+      userId: user.user,
+      twoFactorEnabled: true,
+      twoFactorSecret: new Secret({ size: 20 }).base32,
+    } as any);
+    const moved = await Promise.all([1, 2, 3].map(() => w.service.confirmedFor(user.user)));
+    expect(new Set(moved.map((enrolment) => enrolment?.id)).size).toBe(1);
+
+    const other = staff(w);
+    await Promise.all([1, 2].map(() => w.service.setup(other.user, 'user@example.com')));
+    expect(await w.source.getRepository(TwoFactor).countBy({ userId: other.user })).toBe(1);
+  });
+
   it('does not let a new setup replace an enrolment confirmed at that moment', async () => {
     const user = staff(w);
     await enrol(w, user.user);
@@ -620,20 +656,51 @@ describe('two-factor switched on', () => {
 
     it('asks for a code when a replica does not have the enrolment yet', async () => {
       const { user } = await passed();
-      // What the pool of replicas answers; the primary has the row.
-      const replica = jest
-        .spyOn(w.app.get<Repository<TwoFactor>>(getRepositoryToken(TwoFactor)), 'findOne')
-        .mockResolvedValue(null);
+      const legacy = staff(w);
+      const profiles = w.app.get<Repository<AgentProfile>>(getRepositoryToken(AgentProfile));
+      await profiles.save({
+        userId: legacy.user,
+        twoFactorEnabled: true,
+        twoFactorSecret: new Secret({ size: 20 }).base32,
+        twoFactorRecoveryCodes: ['OLD1-OLD2'],
+      } as any);
+      // What the pool of replicas answers first; the primary has the rows.
+      const replicas = [
+        jest
+          .spyOn(w.app.get<Repository<TwoFactor>>(getRepositoryToken(TwoFactor)), 'findOne')
+          .mockResolvedValue(null),
+        jest.spyOn(profiles, 'findOne').mockResolvedValueOnce(null),
+      ];
+      const ask = () => {
+        throw new Error('needs a code');
+      };
       try {
-        await expect(
-          w.service.disableOwn(user.user, () => {
-            throw new Error('needs a code');
-          }),
-        ).rejects.toThrow('needs a code');
+        for (const { user: id } of [user, legacy]) {
+          await expect(w.service.disableOwn(id, ask)).rejects.toThrow('needs a code');
+          expect(await w.service.confirmedFor(id)).not.toBeNull();
+        }
       } finally {
-        replica.mockRestore();
+        replicas.forEach((replica) => replica.mockRestore());
       }
       expect(await enrolmentOf(user)).not.toBeNull();
+      expect(await enrolmentOf(legacy)).not.toBeNull();
+    });
+
+    it('never clears an enabled enrolment on the agent profile without a code', async () => {
+      const user = staff(w);
+      await w.source.getRepository(AgentProfile).save({
+        userId: user.user,
+        twoFactorEnabled: true,
+        twoFactorSecret: new Secret({ size: 20 }).base32,
+      } as any);
+      // Not seen when it should have been moved.
+      const moved = jest.spyOn(w.service, 'confirmedFor').mockResolvedValueOnce(null);
+      try {
+        await w.service.disableOwn(user.user, () => undefined);
+      } finally {
+        moved.mockRestore();
+      }
+      expect(await w.service.confirmedFor(user.user)).not.toBeNull();
     });
 
     it('leaves what other requests wrote meanwhile alone when it is refused or fails', async () => {
@@ -757,6 +824,52 @@ describe('two-factor switched on', () => {
     expect(page.props.escalated.two_factor_required).toBe(true);
 
     await w.source.getRepository(EscalatedSettings).delete({ key: 'two_factor_required' } as any);
+  });
+});
+
+describe('two-factor with a query cache that is always on', () => {
+  it('does not decide from cached answers', async () => {
+    const nest = await bootEscalatedModule({
+      database: {
+        type: 'better-sqlite3',
+        database: ':memory:',
+        cache: { alwaysEnabled: true, duration: 600_000 },
+      },
+      escalated: { access: { twoFactor: true }, twoFactor: { secret: KEY } },
+    });
+    const source = nest.get(DataSource);
+    await source.initialize();
+    await source.synchronize();
+    try {
+      const service = nest.get(TwoFactorService);
+      const ask = () => {
+        throw new Error('needs a code');
+      };
+      // Every read below has been answered with "none" before.
+      const none = async (userId: number) => {
+        expect(await service.confirmedFor(userId)).toBeNull();
+        expect(await service.pendingFor(userId)).toBeNull();
+        await service.disableOwn(userId, ask);
+      };
+
+      await none(1);
+      const setup = await service.setup(1, 'user@example.com');
+      const once = code(new URL(setup.qr_uri).searchParams.get('secret')!);
+      expect(await service.confirm(1, once)).not.toBeNull();
+      expect(await service.confirmedFor(1)).not.toBeNull();
+      await expect(service.disableOwn(1, ask)).rejects.toThrow('needs a code');
+
+      await none(2);
+      await source.getRepository(AgentProfile).save({
+        userId: 2,
+        twoFactorEnabled: true,
+        twoFactorSecret: new Secret({ size: 20 }).base32,
+      } as any);
+      await expect(service.disableOwn(2, ask)).rejects.toThrow('needs a code');
+      expect(await service.confirmedFor(2)).not.toBeNull();
+    } finally {
+      await source.destroy();
+    }
   });
 });
 

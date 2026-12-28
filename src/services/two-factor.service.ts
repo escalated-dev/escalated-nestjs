@@ -7,7 +7,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, LessThan, Not, Or, Repository } from 'typeorm';
+import { EntityTarget, FindOptionsWhere, IsNull, LessThan, Not, Or, Repository } from 'typeorm';
 import { randomBytes, timingSafeEqual } from 'crypto';
 import { Secret, TOTP } from 'otpauth';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
@@ -148,24 +148,31 @@ export class TwoFactorService {
       { id: enrolment.id, lastUsedStep: Or(IsNull(), LessThan(step)) },
       { lastUsedStep: step },
     );
-    if (result.affected === 0) return false;
+    if (result.affected !== 1) return false;
     enrolment.lastUsedStep = step;
     return true;
   }
 
   /** Uses a recovery code: true, and it is removed, when it matches one. */
   async useRecoveryCode(enrolment: TwoFactor, code: string): Promise<boolean> {
-    const codes = this.recoveryCodesWithout(enrolment, code);
-    if (!codes) return false;
-    const recoveryCodes = this.seal(JSON.stringify(codes));
-    // Only replace the codes read, so two requests with one code cannot both pass.
-    const result = await this.enrolments.update(
-      { id: enrolment.id, recoveryCodes: enrolment.recoveryCodes! },
-      { recoveryCodes },
-    );
-    if (result.affected !== 1) return false;
-    enrolment.recoveryCodes = recoveryCodes;
-    return true;
+    let current: TwoFactor | null = enrolment;
+    // Each miss means that another of the few codes was used, so this ends.
+    for (let attempt = 0; current && attempt < 10; attempt += 1) {
+      const codes = this.recoveryCodesWithout(current, code);
+      if (!codes) return false;
+      const recoveryCodes = this.seal(JSON.stringify(codes));
+      // Only replace the codes read, so two requests with one code cannot both pass.
+      const result = await this.enrolments.update(
+        { id: enrolment.id, recoveryCodes: current.recoveryCodes! },
+        { recoveryCodes },
+      );
+      if (result.affected === 1) {
+        enrolment.recoveryCodes = recoveryCodes;
+        return true;
+      }
+      current = await this.stored(TwoFactor, { id: enrolment.id });
+    }
+    return false;
   }
 
   /** The user's unused recovery codes. */
@@ -185,13 +192,13 @@ export class TwoFactorService {
    */
   async confirmedFor(userId: UserId | null | undefined): Promise<TwoFactor | null> {
     if (userId === null || userId === undefined || userId === '') return null;
-    const found = await this.enrolments.findOne({ where: { userId, confirmedAt: Not(IsNull()) } });
+    const found = await this.stored(TwoFactor, { userId, confirmedAt: Not(IsNull()) });
     if (found) return found;
     return this.adoptLegacy(userId);
   }
 
   async pendingFor(userId: UserId): Promise<TwoFactor | null> {
-    return this.enrolments.findOne({ where: { userId, confirmedAt: IsNull() } });
+    return this.stored(TwoFactor, { userId, confirmedAt: IsNull() });
   }
 
   /**
@@ -202,24 +209,32 @@ export class TwoFactorService {
     userId: UserId,
     label: string,
   ): Promise<{ qr_uri: string; recovery_codes: string[] }> {
-    if (await this.confirmedFor(userId)) {
-      throw new BadRequestException(
-        'Two-factor authentication is already enabled. Disable it first to set it up again.',
-      );
-    }
-    await this.enrolments.delete({ userId, confirmedAt: IsNull() });
     const secret = this.generateSecret();
     const recoveryCodes = this.generateRecoveryCodes();
-    await this.enrolments.save(
-      this.enrolments.create({
-        userId,
-        secret: this.seal(secret),
-        recoveryCodes: this.seal(JSON.stringify(recoveryCodes)),
-        confirmedAt: null,
-        lastUsedStep: null,
-      }),
-    );
-    return { qr_uri: this.qrUri(secret, label), recovery_codes: recoveryCodes };
+    for (let attempt = 1; ; attempt += 1) {
+      if (await this.confirmedFor(userId)) {
+        throw new BadRequestException(
+          'Two-factor authentication is already enabled. Disable it first to set it up again.',
+        );
+      }
+      await this.enrolments.delete({ userId, confirmedAt: IsNull() });
+      try {
+        await this.enrolments.save(
+          this.enrolments.create({
+            userId,
+            secret: this.seal(secret),
+            recoveryCodes: this.seal(JSON.stringify(recoveryCodes)),
+            confirmedAt: null,
+            lastUsedStep: null,
+          }),
+          { transaction: false },
+        );
+        return { qr_uri: this.qrUri(secret, label), recovery_codes: recoveryCodes };
+      } catch (error) {
+        // Another setup was stored, or confirmed, at the same moment: look again once.
+        if (attempt > 1) throw error;
+      }
+    }
   }
 
   /**
@@ -251,10 +266,10 @@ export class TwoFactorService {
     // Moves an enrolment still on the agent profile here, so it needs a code too.
     await this.confirmedFor(userId);
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const enrolment = await this.stored(userId);
+      const enrolment = await this.stored(TwoFactor, { userId });
       if (enrolment?.confirmedAt) await verify(enrolment);
       // First, so what is left there can never bring a removed enrolment back.
-      await this.clearProfile(userId);
+      await this.clearProfile(userId, !!enrolment?.confirmedAt);
       if (!enrolment) return;
       const removed = await this.enrolments.delete({
         id: enrolment.id,
@@ -267,11 +282,18 @@ export class TwoFactorService {
     throw new ConflictException('Two-factor authentication has changed. Please try again.');
   }
 
-  /** The user's enrolment on the primary: a replica may not have it yet. */
-  private async stored(userId: UserId): Promise<TwoFactor | null> {
+  /**
+   * A row as stored now. Read from the primary and past TypeORM's query cache: a
+   * replica or a cached answer may miss an enrolment, which would then be skipped
+   * at sign-in or removed without a code.
+   */
+  private async stored<T extends TwoFactor | AgentProfile>(
+    entity: EntityTarget<T>,
+    where: FindOptionsWhere<T>,
+  ): Promise<T | null> {
     const runner = this.enrolments.manager.connection.createQueryRunner('master');
     try {
-      return await runner.manager.getRepository(TwoFactor).findOne({ where: { userId } });
+      return await runner.manager.getRepository(entity).findOne({ where, cache: false });
     } finally {
       await runner.release();
     }
@@ -280,19 +302,27 @@ export class TwoFactorService {
   /** Removes a user's enrolment without a code (a reset for a lost device). */
   async disable(userId: UserId): Promise<void> {
     await this.enrolments.delete({ userId });
-    await this.clearProfile(userId);
+    await this.clearProfile(userId, true);
   }
 
-  /** Clears what earlier versions kept on the agent profile. */
-  private async clearProfile(userId: UserId): Promise<void> {
-    const profile = await this.profiles.findOne({ where: { userId } });
-    if (profile?.twoFactorSecret || profile?.twoFactorEnabled) {
-      await this.profiles.update(profile.id, {
+  /**
+   * Clears what earlier versions kept on the agent profile: an unfinished setup,
+   * and with `enabled` also an enrolment that was in use.
+   */
+  private async clearProfile(userId: UserId, enabled: boolean): Promise<void> {
+    await this.profiles.update(
+      { userId, twoFactorEnabled: false, twoFactorSecret: Not(IsNull()) },
+      { twoFactorSecret: null as any, twoFactorRecoveryCodes: null as any },
+    );
+    if (!enabled) return;
+    await this.profiles.update(
+      { userId, twoFactorEnabled: true },
+      {
         twoFactorEnabled: false,
         twoFactorSecret: null as any,
         twoFactorRecoveryCodes: null as any,
-      });
-    }
+      },
+    );
   }
 
   /** An admin's reset of a user's enrolment, as Laravel's `escalated:two-factor:reset`. */
@@ -306,17 +336,27 @@ export class TwoFactorService {
   }
 
   private async adoptLegacy(userId: UserId): Promise<TwoFactor | null> {
-    const profile = await this.profiles.findOne({ where: { userId } });
+    const profile = await this.stored(AgentProfile, { userId });
     if (!profile?.twoFactorEnabled || !profile.twoFactorSecret) return null;
-    const enrolment = await this.enrolments.save(
-      this.enrolments.create({
-        userId,
-        secret: this.seal(profile.twoFactorSecret),
-        recoveryCodes: this.seal(JSON.stringify(profile.twoFactorRecoveryCodes ?? [])),
-        confirmedAt: new Date(),
-        lastUsedStep: null,
-      }),
-    );
+    let enrolment: TwoFactor;
+    try {
+      enrolment = await this.enrolments.save(
+        this.enrolments.create({
+          userId,
+          secret: this.seal(profile.twoFactorSecret),
+          recoveryCodes: this.seal(JSON.stringify(profile.twoFactorRecoveryCodes ?? [])),
+          confirmedAt: new Date(),
+          lastUsedStep: null,
+        }),
+        // One insert: no transaction to roll back on a connection shared with other requests.
+        { transaction: false },
+      );
+    } catch (error) {
+      // Another request moved it at the same moment.
+      const moved = await this.stored(TwoFactor, { userId, confirmedAt: Not(IsNull()) });
+      if (moved) return moved;
+      throw error;
+    }
     await this.profiles.update(profile.id, {
       twoFactorEnabled: false,
       twoFactorSecret: null as any,
