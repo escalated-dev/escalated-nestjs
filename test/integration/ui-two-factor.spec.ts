@@ -486,15 +486,105 @@ describe('two-factor switched on', () => {
       }
     });
 
-    it('moves the secret that is on the profile now', async () => {
-      const { user } = await legacy();
-      const newer = new Secret({ size: 20 }).base32;
-      before(profiles, 'update', () =>
-        w.source.getRepository(AgentProfile).update({ userId: user }, { twoFactorSecret: newer }),
-      );
-      const moved = (await w.service.confirmedFor(user))!;
-      expect(await w.service.verifyAndConsume(moved, code(newer))).toBe(true);
+    it('leaves the setup of another request alone when its own insert fails', async () => {
+      const { user } = staff(w);
+      let shown: TwoFactor;
+      before(enrolments, 'save', async () => {
+        await w.service.setup(user, 'user@example.com');
+        shown = await enrolments.findOneByOrFail({ userId: user });
+        throw new Error('connection lost');
+      });
+      await expect(w.service.setup(user, 'user@example.com')).rejects.toThrow('connection lost');
+      expect(await enrolments.findOneByOrFail({ userId: user })).toEqual(shown!);
     });
+
+    it('tries a setup again after a conflict, also when the other one is gone by then', async () => {
+      const { user } = staff(w);
+      const save = enrolments.save.bind(enrolments) as any;
+      jest.spyOn(enrolments, 'save').mockImplementationOnce(async (...args: any[]) => {
+        await w.service.setup(user, 'user@example.com');
+        try {
+          return await save(...args);
+        } finally {
+          await w.service.disable(user);
+        }
+      });
+      const { recovery_codes } = await w.service.setup(user, 'user@example.com');
+      expect(w.service.recoveryCodes((await w.service.pendingFor(user))!)).toEqual(recovery_codes);
+    });
+  });
+
+  it('uses up the code only when a setup is confirmed', async () => {
+    const { user } = staff(w);
+    const enrolments = w.app.get<Repository<TwoFactor>>(getRepositoryToken(TwoFactor));
+    const setup = await w.service.setup(user, 'user@example.com');
+    const secret = new URL(setup.qr_uri).searchParams.get('secret')!;
+    const [once, next] = [code(secret), code(secret, 1)];
+    const pending = (await w.service.pendingFor(user))!;
+
+    const update = jest.spyOn(enrolments, 'update');
+    update.mockImplementation(async (_where, values: any) => {
+      if ('confirmedAt' in values) throw new Error('not written');
+      return Repository.prototype.update.call(enrolments, _where, values);
+    });
+    try {
+      await expect(w.service.confirm(user, once)).rejects.toThrow('not written');
+    } finally {
+      update.mockRestore();
+    }
+    expect((await w.service.pendingFor(user))!.lastUsedStep).toBeNull();
+    expect(await w.service.confirm(user, once)).not.toBeNull();
+
+    // Read before the first confirmation.
+    const { lastUsedStep } = (await w.service.confirmedFor(user))!;
+    const read = jest.spyOn(w.service, 'pendingFor').mockResolvedValueOnce(pending);
+    try {
+      expect(await w.service.confirm(user, next)).toBeNull();
+    } finally {
+      read.mockRestore();
+    }
+    expect((await w.service.confirmedFor(user))!.lastUsedStep).toBe(lastUsedStep);
+  });
+
+  it('never sends a secret or a code to the database unsealed', async () => {
+    const { user } = staff(w);
+    const legacySecret = new Secret({ size: 20 }).base32;
+    await w.source.getRepository(AgentProfile).save({
+      userId: user,
+      twoFactorEnabled: true,
+      twoFactorSecret: legacySecret,
+      twoFactorRecoveryCodes: ['OLD1-OLD2', 'OLD3-OLD4'],
+    } as any);
+    const logger = w.source.logger;
+    const sent: string[] = [];
+    const record = (query: string, parameters?: unknown[]) =>
+      sent.push(`${query} ${JSON.stringify(parameters ?? [])}`);
+    (w.source as any).logger = { ...logger, logQuery: record, logQuerySlow: () => undefined };
+    const plain = ['OLD1-OLD2', 'OLD3-OLD4', legacySecret];
+    const refuse = () => {
+      throw new Error('needs a code');
+    };
+    try {
+      const moved = (await w.service.confirmedFor(user))!;
+      expect(await w.service.useRecoveryCode(moved, 'OLD1-OLD2')).toBe(true);
+      expect(await w.service.useRecoveryCode(moved, 'NONE-NONE')).toBe(false);
+      const once = code(legacySecret);
+      expect(await w.service.verifyAndConsume(moved, once)).toBe(true);
+      await expect(w.service.disableOwn(user, refuse)).rejects.toThrow('needs a code');
+      await w.service.disableOwn(user, () => undefined);
+      const setup = await w.service.setup(user, 'user@example.com');
+      const secret = new URL(setup.qr_uri).searchParams.get('secret')!;
+      const first = code(secret);
+      expect(await w.service.confirm(user, first)).not.toBeNull();
+      await w.service.reset(user);
+      plain.push('NONE-NONE', `"${once}"`, secret, `"${first}"`, ...setup.recovery_codes);
+    } finally {
+      (w.source as any).logger = logger;
+    }
+    expect(sent.length).toBeGreaterThan(10);
+    for (const value of plain) {
+      expect(sent.filter((query) => query.includes(value))).toEqual([]);
+    }
   });
 
   it('leaves nothing behind when a setup fails, and does not try again', async () => {
@@ -547,14 +637,12 @@ describe('two-factor switched on', () => {
     const user = staff(w);
     const setup = await w.service.setup(user.user, 'user@example.com');
     const once = code(new URL(setup.qr_uri).searchParams.get('secret')!);
-    const verify = w.service.verifyAndConsume.bind(w.service);
-    const spy = jest
-      .spyOn(w.service, 'verifyAndConsume')
-      .mockImplementationOnce(async (...args) => {
-        const passed = await verify(...args);
-        await w.service.setup(user.user, 'user@example.com');
-        return passed;
-      });
+    const pendingFor = w.service.pendingFor.bind(w.service);
+    const spy = jest.spyOn(w.service, 'pendingFor').mockImplementationOnce(async (id) => {
+      const read = await pendingFor(id);
+      await w.service.setup(user.user, 'user@example.com');
+      return read;
+    });
     try {
       expect(await w.service.confirm(user.user, once)).toBeNull();
     } finally {

@@ -7,7 +7,16 @@ import {
   Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityTarget, FindOptionsWhere, IsNull, LessThan, Not, Or, Repository } from 'typeorm';
+import {
+  EntityTarget,
+  FindOptionsWhere,
+  IsNull,
+  LessThan,
+  Not,
+  Or,
+  QueryFailedError,
+  Repository,
+} from 'typeorm';
 import { randomBytes, timingSafeEqual } from 'crypto';
 import { Secret, TOTP } from 'otpauth';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
@@ -29,6 +38,15 @@ function truthy(value: unknown): boolean {
     String(value ?? '')
       .trim()
       .toLowerCase(),
+  );
+}
+
+/** Whether a write was refused by a unique constraint (PostgreSQL, MySQL and MariaDB, SQLite). */
+function isUniqueViolation(error: unknown): boolean {
+  if (!(error instanceof QueryFailedError)) return false;
+  const { code, message } = error.driverError as { code?: string; message?: string };
+  return (
+    code === '23505' || code === 'ER_DUP_ENTRY' || /UNIQUE constraint failed/.test(message ?? '')
   );
 }
 
@@ -231,14 +249,14 @@ export class TwoFactorService {
         await this.enrolments.save(pending, { transaction: false });
         return { qr_uri: this.qrUri(secret, label), recovery_codes: recoveryCodes };
       } catch (error) {
-        const found = await this.stored(TwoFactor, { userId });
+        const found = await this.stored(TwoFactor, { userId }).catch(() => null);
         if (found?.secret === pending.secret) {
           // Stored before the error: nobody has seen this setup.
           await this.enrolments.delete({ id: found.id, confirmedAt: IsNull() });
           throw error;
         }
         // Another setup was stored, or confirmed, at the same moment: look again once.
-        if (!found || attempt > 1) throw error;
+        if (!isUniqueViolation(error) || attempt > 1) throw error;
       }
     }
   }
@@ -249,11 +267,17 @@ export class TwoFactorService {
    */
   async confirm(userId: UserId, code: string): Promise<{ recovery_codes: string[] } | null> {
     const pending = await this.pendingFor(userId);
-    if (!pending || !(await this.verifyAndConsume(pending, code))) return null;
-    // Another setup may have replaced it since.
+    const step = pending && this.acceptedStep(pending, code);
+    if (!pending || step === null) return null;
+    // One write, only as read: another setup may have replaced it, or another request
+    // confirmed it, since. When it fails, the code is still unused.
     const result = await this.enrolments.update(
-      { id: pending.id, confirmedAt: IsNull() },
-      { confirmedAt: new Date() },
+      {
+        id: pending.id,
+        confirmedAt: IsNull(),
+        lastUsedStep: pending.lastUsedStep ?? IsNull(),
+      },
+      { confirmedAt: new Date(), lastUsedStep: step },
     );
     if (result.affected !== 1) return null;
     return { recovery_codes: this.recoveryCodes(pending) };
@@ -385,7 +409,8 @@ export class TwoFactorService {
       enrolment = moved;
     }
     const cleared = await this.profiles.update(
-      { id: profile.id, twoFactorEnabled: true, twoFactorSecret: profile.twoFactorSecret },
+      // Never the secret itself: query logs would show it.
+      { id: profile.id, twoFactorEnabled: true },
       {
         twoFactorEnabled: false,
         twoFactorSecret: null as any,
