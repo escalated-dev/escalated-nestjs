@@ -79,3 +79,19 @@ export function userIdColumn(options: ColumnOptions = {}): ColumnOptions {
  * both.
  */
 export type UserId = number | string;
+
+/**
+ * A host user id as a query should compare it with a {@link userIdColumn}: a
+ * string unless the column is an `int`. MySQL compares a varchar with a number
+ * numerically, so 42 would also match '042'. better-sqlite3 is the exception: it
+ * stores the number 42 in a varchar as '42.0', which only a number finds again.
+ */
+export function comparableUserId<T extends UserId | null | undefined>(
+  userId: T,
+  databaseType: string,
+): T | string {
+  const type = userKeyType();
+  if (userId === null || userId === undefined || type === 'int') return userId;
+  if (type !== 'bigint' && databaseType === 'better-sqlite3') return userId;
+  return String(userId);
+}

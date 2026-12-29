@@ -6,7 +6,11 @@
 - Node.js 22+ for the current dependency graph
 - NestJS 11
 - TypeORM 0.3.x (the published peer range)
-- Any TypeORM-supported database (PostgreSQL, MySQL, SQLite, etc.)
+- PostgreSQL, MySQL or SQLite (`better-sqlite3`), the databases the tests run on.
+  MariaDB is handled like MySQL but is not part of the test runs. Prefer
+  `type: 'mariadb'` for it: with `'mysql'`, rolling back the
+  `EscalationRuleContract` migration fails there. Other TypeORM databases, such
+  as SQL Server and Oracle, are not supported
 
 The manifest's broader Node 20 and Nest 10 compatibility declarations are under
 review. See the [dependency audit](dependency-audit.md) for the existing

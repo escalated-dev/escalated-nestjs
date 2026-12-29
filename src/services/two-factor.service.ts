@@ -22,7 +22,7 @@ import {
 import { randomBytes, timingSafeEqual } from 'crypto';
 import { Secret, TOTP } from 'otpauth';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
-import type { UserId } from '../config/user-id-column';
+import { comparableUserId, type UserId } from '../config/user-id-column';
 import { AgentProfile } from '../entities/agent-profile.entity';
 import { TwoFactor } from '../entities/two-factor.entity';
 import { accessFeatureEnabled } from '../access/access-features';
@@ -229,8 +229,9 @@ export class TwoFactorService {
    * when that is unclear. An enrolment made on the agent profile before this table
    * existed is moved here, sealed, on first use.
    */
-  async confirmedFor(userId: UserId | null | undefined): Promise<TwoFactor | null> {
-    if (userId === null || userId === undefined || userId === '') return null;
+  async confirmedFor(user: UserId | null | undefined): Promise<TwoFactor | null> {
+    if (user === null || user === undefined || user === '') return null;
+    const userId = this.comparable(user);
     let failure: unknown;
     for (let attempt = 0; ; attempt += 1) {
       // The profile first: a move stores the enrolment before it clears the profile, so an
@@ -261,17 +262,15 @@ export class TwoFactorService {
   }
 
   async pendingFor(userId: UserId): Promise<TwoFactor | null> {
-    return this.stored(TwoFactor, { userId, confirmedAt: IsNull() });
+    return this.stored(TwoFactor, { userId: this.comparable(userId), confirmedAt: IsNull() });
   }
 
   /**
    * Starts an enrolment: a pending secret and recovery codes. Refused while a
    * confirmed one exists (disable it first).
    */
-  async setup(
-    userId: UserId,
-    label: string,
-  ): Promise<{ qr_uri: string; recovery_codes: string[] }> {
+  async setup(user: UserId, label: string): Promise<{ qr_uri: string; recovery_codes: string[] }> {
+    const userId = this.comparable(user);
     // Read before anything else, and the only one replaced: a newer one may already be shown.
     const older = await this.stored(TwoFactor, { userId });
     if (await this.confirmedFor(userId)) {
@@ -335,9 +334,10 @@ export class TwoFactorService {
    * so a code used meanwhile, or a setup confirmed meanwhile, is checked again.
    */
   async disableOwn(
-    userId: UserId,
+    user: UserId,
     verify: (enrolment: TwoFactor) => void | Promise<void>,
   ): Promise<void> {
+    const userId = this.comparable(user);
     // Moves an enrolment still on the agent profile here, so it needs a code too.
     const first = (await this.confirmedFor(userId)) ?? (await this.stored(TwoFactor, { userId }));
     if (!first) return this.clearProfile(userId, false);
@@ -383,11 +383,18 @@ export class TwoFactorService {
     }
   }
 
+  private comparable(userId: UserId): UserId {
+    return comparableUserId(userId, this.enrolments.manager.connection.options.type);
+  }
+
   /** Removes a user's enrolment without a code (a reset for a lost device). */
-  async disable(userId: UserId): Promise<void> {
+  async disable(user: UserId): Promise<void> {
+    const userId = this.comparable(user);
     // First, so that it cannot be moved again: see `storeWhileEnabled`.
     await this.clearProfile(userId, true);
-    await this.enrolments.delete(exactly({ userId }));
+    // By its ID, as `disableOwn`: in opposite orders the two could deadlock on MySQL.
+    const enrolment = await this.stored(TwoFactor, { userId });
+    if (enrolment) await this.enrolments.delete(exactly({ id: enrolment.id }));
   }
 
   /**
@@ -395,12 +402,17 @@ export class TwoFactorService {
    * and with `enabled` also an enrolment that was in use.
    */
   private async clearProfile(userId: UserId | FindOperator<any>, enabled: boolean): Promise<void> {
+    // Changed by its ID: MySQL then locks the row before the index on the user ID, as a
+    // hand-over does. In opposite orders the two could deadlock.
+    const profile = await this.stored(AgentProfile, { userId });
+    if (!profile) return;
+    const { id } = profile;
     await this.profiles.update(
-      exactly({ userId, twoFactorEnabled: false, twoFactorSecret: Not(IsNull()) }),
+      exactly({ id, userId, twoFactorEnabled: false, twoFactorSecret: Not(IsNull()) }),
       { twoFactorSecret: null as any, twoFactorRecoveryCodes: null as any },
     );
     if (!enabled) return;
-    await this.profiles.update(exactly({ userId, twoFactorEnabled: true }), {
+    await this.profiles.update(exactly({ id, userId, twoFactorEnabled: true }), {
       twoFactorEnabled: false,
       twoFactorSecret: null as any,
       twoFactorRecoveryCodes: null as any,
@@ -473,7 +485,7 @@ export class TwoFactorService {
           userId,
           enabled: true,
         });
-      if (!/sqlite|sqljs/.test(connection.options.type)) enabled.setLock('pessimistic_read');
+      if (!/sqlite|sqljs/.test(connection.options.type)) enabled.setLock('pessimistic_write');
       const [select, parameters] = enabled.getQueryAndParameters();
       await runner.query(
         `INSERT INTO ${table.join('.')} (${columns.join(', ')}) ${select}`,

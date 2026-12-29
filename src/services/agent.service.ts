@@ -144,7 +144,7 @@ export class AgentService {
     id: number,
   ): Promise<{ owner: string; enabled: unknown; secret: string | null }> {
     const row = await this.onPrimary((manager) => {
-      const text = /mysql|mariadb/.test(manager.connection.options.type) ? 'CHAR' : 'TEXT';
+      const text = /mysql|mariadb/.test(manager.connection.options.type) ? 'CHAR' : 'VARCHAR(255)';
       return manager
         .createQueryBuilder(AgentProfile, 'profile')
         .select(`CAST(profile.userId AS ${text})`, 'owner')
