@@ -863,6 +863,29 @@ describe('two-factor switched on', () => {
       }
     });
 
+    it('refuses a setup that was replaced before its save returned', async () => {
+      const { user } = staff(w);
+      let shown: string[] = [];
+      const save = Repository.prototype.save as any;
+      const spy = jest.spyOn(Repository.prototype, 'save').mockImplementationOnce(async function (
+        this: Repository<any>,
+        ...args: any[]
+      ) {
+        const saved = await save.apply(this, args);
+        shown = (await w.service.setup(user, 'user@example.com')).recovery_codes;
+        return saved;
+      } as any);
+      try {
+        await expect(w.service.setup(user, 'user@example.com')).rejects.toMatchObject({
+          status: 409,
+        });
+      } finally {
+        spy.mockRestore();
+      }
+      const kept = (await w.service.pendingFor(user))!;
+      expect(w.service.recoveryCodes(kept)).toEqual(shown);
+    });
+
     it('keeps the setup that was stored first, and asks the other to try again', async () => {
       const browser = staff(w);
       const post = (json: boolean) =>

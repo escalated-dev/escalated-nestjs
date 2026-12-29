@@ -65,6 +65,11 @@ export function exactly<T extends object>(criteria: T): T {
   return criteria;
 }
 
+const replaced = () =>
+  new ConflictException(
+    'Another two-factor setup was started at the same moment. Please try again.',
+  );
+
 /**
  * Two-factor authentication (ADR 2026-10-29-configurable-access-features):
  * TOTP through the `otpauth` library, single-use recovery codes, and the
@@ -296,12 +301,13 @@ export class TwoFactorService {
         // Stored before the error: nobody has seen this setup.
         await this.enrolments.delete(exactly({ id: found.id, confirmedAt: IsNull() }));
       } else if (isUniqueViolation(error)) {
-        throw new ConflictException(
-          'Another two-factor setup was started at the same moment. Please try again.',
-        );
+        throw replaced();
       }
       throw error;
     }
+    // Others see the row before `save` returns, and may have replaced it by now.
+    const kept = await this.stored(TwoFactor, { userId });
+    if (kept?.secret !== pending.secret) throw replaced();
     return { qr_uri: this.qrUri(secret, label), recovery_codes: recoveryCodes };
   }
 
