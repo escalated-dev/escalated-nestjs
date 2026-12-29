@@ -672,6 +672,21 @@ describe('two-factor switched on', () => {
       expect(await agents.update(id, same)).toMatchObject(same);
     });
 
+    it('does not answer with the next profile owner when there is nothing to change', async () => {
+      const { user } = staff(w);
+      const { user: next } = staff(w);
+      const { id } = await profiles.save({ userId: user } as any);
+      const agents = w.app.get(AgentService) as any;
+      expect(await agents.update(id, { userId: user })).toMatchObject({ id, userId: user });
+      const read = agents.legacyTwoFactor.bind(agents);
+      jest.spyOn(agents, 'legacyTwoFactor').mockImplementationOnce(async (profile) => {
+        const found = await read(profile);
+        await profiles.update(id, { userId: next });
+        return found;
+      });
+      await expect(agents.update(id, { userId: user })).rejects.toMatchObject({ status: 409 });
+    });
+
     it('keeps old two-factor data when the same user is sent with a leading zero', async () => {
       const { user, secret } = await legacy();
       const { id } = await profiles.findOneByOrFail({ userId: user });

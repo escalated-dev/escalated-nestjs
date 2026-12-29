@@ -129,6 +129,9 @@ export class AgentService {
       if (next !== undefined && affected === 0 && !(await this.has(criteria, changes))) {
         throw changed();
       }
+    } else if (next !== undefined && !(await this.has({ id, userId: owner }, {}))) {
+      // Nothing to write, but it may have been given away since it was read.
+      throw changed();
     }
     return this.current(id);
   }
