@@ -390,8 +390,8 @@ describe('two-factor switched on', () => {
     const store = (w.service as any).storeWhileEnabled.bind(w.service);
     const failing = jest
       .spyOn(w.service as any, 'storeWhileEnabled')
-      .mockImplementationOnce(async (profile) => {
-        await store(profile);
+      .mockImplementationOnce(async (...args) => {
+        await store(...args);
         throw new Error('after the insert');
       });
     try {
@@ -450,9 +450,9 @@ describe('two-factor switched on', () => {
     function beforeStoring(other: () => unknown) {
       const service = w.service as any;
       const store = service.storeWhileEnabled.bind(service);
-      jest.spyOn(service, 'storeWhileEnabled').mockImplementationOnce(async (profile) => {
+      jest.spyOn(service, 'storeWhileEnabled').mockImplementationOnce(async (...args) => {
         await other();
-        return store(profile);
+        return store(...args);
       });
     }
 
@@ -501,9 +501,9 @@ describe('two-factor switched on', () => {
           }
           return found;
         });
-        jest.spyOn(service, 'storeWhileEnabled').mockImplementation(async (profile) => {
+        jest.spyOn(service, 'storeWhileEnabled').mockImplementation(async (...args) => {
           if (fails && !moving) throw new Error('connection lost');
-          return store(profile);
+          return store(...args);
         });
         expect(await w.service.confirmedFor(user)).not.toBeNull();
       },
@@ -634,7 +634,7 @@ describe('two-factor switched on', () => {
       });
     });
 
-    it("uses up nothing for an enrolment that is not the given user's", async () => {
+    it('clears the profile of the user the enrolment is stored for, not of the one passed in', async () => {
       const { user: other } = await legacy();
       const { user, secret } = await legacy();
       const enrolment = (await w.service.confirmedFor(user))!;
@@ -643,13 +643,17 @@ describe('two-factor switched on', () => {
         await profiles.findOneByOrFail({ userId: other }),
       ];
       const stored = await rows();
-      const mixed = { ...enrolment, userId: other } as TwoFactor;
-      expect(await w.service.verifyAndConsume(mixed, code(secret))).toBe(false);
-      expect(await w.service.useRecoveryCode(mixed, 'OLD1-OLD2')).toBe(false);
       const nobody = { ...enrolment, userId: undefined } as any;
       await expect(w.service.verifyAndConsume(nobody, code(secret))).rejects.toThrow('is missing');
       await expect(w.service.useRecoveryCode(nobody, 'OLD1-OLD2')).rejects.toThrow('is missing');
       expect(await rows()).toEqual(stored);
+
+      const left = { twoFactorEnabled: true, twoFactorSecret: secret };
+      await profiles.update({ userId: user }, left);
+      const mixed = { ...enrolment, userId: other } as TwoFactor;
+      expect(await w.service.verifyAndConsume(mixed, code(secret))).toBe(true);
+      expect((await rows())[1]).toEqual(stored[1]);
+      expect((await profiles.findOneByOrFail({ userId: user })).twoFactorSecret).toBeNull();
     });
 
     it('does not give a profile away that another request has just given away', async () => {
@@ -685,9 +689,9 @@ describe('two-factor switched on', () => {
       const service = w.service as any;
       const store = service.storeWhileEnabled.bind(service);
       let inserts = 0;
-      jest.spyOn(service, 'storeWhileEnabled').mockImplementation(async (profile) => {
+      jest.spyOn(service, 'storeWhileEnabled').mockImplementation(async (...args) => {
         if ((inserts += 1) % 2) throw new Error('connection lost');
-        return store(profile);
+        return store(...args);
       });
       const pause = () => new Promise((resolve) => setTimeout(resolve, Math.random() * 4));
       for (let round = 0; round < 200; round += 1) {
@@ -1466,6 +1470,9 @@ describe('two-factor with a query cache that is always on', () => {
         ]) {
           await expect(call()).rejects.toThrow('is missing');
         }
+        for (const data of [{ displayName: 'Anyone' }, { userId: 9 }]) {
+          await expect(nest.get(AgentService).update(missing, data)).rejects.toThrow('is missing');
+        }
         expect(await rows()).toEqual(stored);
       }
     } finally {
@@ -1491,6 +1498,16 @@ describe('two-factor with a query cache that is always on', () => {
       const profiles = source.getRepository(AgentProfile);
       const { id } = await profiles.save({ userId: 1 } as any);
       await agents.findById(id);
+      // Cached above, so the answer has to be read again.
+      const department = await source
+        .getRepository(Department)
+        .save({ name: 'Billing', slug: 'billing' } as any);
+      const renamed = await agents.update(id, { displayName: 'New name' });
+      expect(renamed).toMatchObject({ id, displayName: 'New name', departments: [] });
+      await expect(agents.findById(id + 1)).rejects.toThrow('not found');
+      const made = await agents.create({ userId: 11, departments: [department] });
+      expect(made).toMatchObject({ id: id + 1, userId: 11, departments: [{ slug: 'billing' }] });
+
       // Cached above as the profile of user 1.
       await profiles.update(id, {
         userId: 2,

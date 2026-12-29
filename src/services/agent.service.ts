@@ -1,13 +1,13 @@
 import { ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
+import { EntityManager, Repository, In } from 'typeorm';
 import { AgentProfile } from '../entities/agent-profile.entity';
 import { AgentCapacity } from '../entities/agent-capacity.entity';
 import { Skill } from '../entities/skill.entity';
 import { AgentSkill } from '../entities/agent-skill.entity';
 import { Ticket } from '../entities/ticket.entity';
 import { UserId } from '../config/user-id-column';
-import { isUniqueViolation, TwoFactorService } from './two-factor.service';
+import { exactly, isUniqueViolation, TwoFactorService } from './two-factor.service';
 
 export interface AgentSkillAssignment {
   skillId: number;
@@ -95,22 +95,19 @@ export class AgentService {
       currentTickets: 0,
     });
 
-    return this.findById(saved.id);
+    return this.current(saved.id);
   }
 
   async update(id: number, data: Partial<AgentProfile>): Promise<AgentProfile> {
-    const profile = await this.stored(id);
-    if (!profile) throw new NotFoundException(`Agent profile #${id} not found`);
+    const { owner, enabled, secret } = await this.legacyTwoFactor(id);
     // An unchanged user is not written: another request may give the profile away now.
     const { userId: next, ...changes } = withoutTwoFactor(data);
-    const { userId } = profile;
-    if (next !== undefined && String(next) !== String(userId)) {
+    if (next !== undefined && String(next) !== owner) {
       // What an earlier version kept here for the previous user is moved to their own
       // enrolment first, and is never handed to the next one.
-      const enrolled = profile.twoFactorEnabled && profile.twoFactorSecret;
-      if (enrolled && !(await this.twoFactor?.confirmedFor(userId))) throw changed();
+      if (enabled && secret && !(await this.twoFactor?.confirmedFor(owner))) throw changed();
       const given = await this.profileRepo.update(
-        { id, userId },
+        { id, userId: owner },
         {
           ...changes,
           userId: next,
@@ -123,14 +120,48 @@ export class AgentService {
     } else if (Object.keys(changes).length) {
       await this.profileRepo.update(id, changes);
     }
-    return this.findById(id);
+    return this.current(id);
   }
 
-  /** The profile as stored now, from the primary and past the query cache. */
-  private async stored(id: number): Promise<AgentProfile | null> {
+  /** `findById`, but as stored now: from the primary and past the query cache. */
+  private async current(id: number): Promise<AgentProfile> {
+    const profile = await this.onPrimary((manager) =>
+      manager.findOne(AgentProfile, {
+        where: exactly({ id }),
+        relations: { departments: true },
+        cache: false,
+      }),
+    );
+    if (!profile) throw new NotFoundException(`Agent profile #${id} not found`);
+    return profile;
+  }
+
+  /**
+   * Whose profile it is now, and what an earlier version kept there for them. The user
+   * ID is read as text: better-sqlite3 rounds a large bigint.
+   */
+  private async legacyTwoFactor(
+    id: number,
+  ): Promise<{ owner: string; enabled: unknown; secret: string | null }> {
+    const row = await this.onPrimary((manager) => {
+      const text = /mysql|mariadb/.test(manager.connection.options.type) ? 'CHAR' : 'TEXT';
+      return manager
+        .createQueryBuilder(AgentProfile, 'profile')
+        .select(`CAST(profile.userId AS ${text})`, 'owner')
+        .addSelect('profile.twoFactorEnabled', 'enabled')
+        .addSelect('profile.twoFactorSecret', 'secret')
+        .where('profile.id = :id', exactly({ id }))
+        .cache(false)
+        .getRawOne();
+    });
+    if (!row) throw new NotFoundException(`Agent profile #${id} not found`);
+    return row;
+  }
+
+  private async onPrimary<T>(read: (manager: EntityManager) => Promise<T>): Promise<T> {
     const runner = this.profileRepo.manager.connection.createQueryRunner('master');
     try {
-      return await runner.manager.findOne(AgentProfile, { where: { id }, cache: false });
+      return await read(runner.manager);
     } finally {
       await runner.release();
     }

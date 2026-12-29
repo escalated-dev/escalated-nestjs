@@ -9,12 +9,14 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   EntityTarget,
+  FindOperator,
   FindOptionsWhere,
   IsNull,
   LessThan,
   Not,
   Or,
   QueryFailedError,
+  Raw,
   Repository,
 } from 'typeorm';
 import { randomBytes, timingSafeEqual } from 'crypto';
@@ -54,10 +56,10 @@ export function isUniqueViolation(error: unknown): boolean {
  * Criteria for a read or a write, none of them missing: TypeORM can be told to
  * ignore missing ones, and would then use every row.
  */
-function exactly<T extends object>(criteria: T): T {
+export function exactly<T extends object>(criteria: T): T {
   for (const [name, value] of Object.entries(criteria)) {
     if (value === null || value === undefined || value === '') {
-      throw new Error(`Two-factor authentication: ${name} is missing.`);
+      throw new Error(`Escalated: ${name} is missing.`);
     }
   }
   return criteria;
@@ -172,15 +174,13 @@ export class TwoFactorService {
    * at or before the last one accepted, so a code works once.
    */
   async verifyAndConsume(enrolment: TwoFactor, code: string): Promise<boolean> {
+    // The user ID is only checked, not compared: a driver may round a large one it reads.
+    const { id } = exactly({ id: enrolment.id, userId: enrolment.userId });
     const step = this.acceptedStep(enrolment, code);
     if (step === null) return false;
     // Only advance from the step read, so two requests with one code cannot both pass.
     const result = await this.enrolments.update(
-      exactly({
-        id: enrolment.id,
-        userId: enrolment.userId,
-        lastUsedStep: Or(IsNull(), LessThan(step)),
-      }),
+      { id, lastUsedStep: Or(IsNull(), LessThan(step)) },
       { lastUsedStep: step },
     );
     if (result.affected !== 1) return false;
@@ -191,6 +191,7 @@ export class TwoFactorService {
 
   /** Uses a recovery code: true, and it is removed, when it matches one. */
   async useRecoveryCode(enrolment: TwoFactor, code: string): Promise<boolean> {
+    const { id } = exactly({ id: enrolment.id, userId: enrolment.userId });
     let current: TwoFactor | null = enrolment;
     // Each miss means that another of the few codes was used, so this ends.
     for (let attempt = 0; current && attempt < 10; attempt += 1) {
@@ -199,11 +200,7 @@ export class TwoFactorService {
       const recoveryCodes = this.seal(JSON.stringify(codes));
       // Only replace the codes read, so two requests with one code cannot both pass.
       const result = await this.enrolments.update(
-        exactly({
-          id: enrolment.id,
-          userId: enrolment.userId,
-          recoveryCodes: current.recoveryCodes!,
-        }),
+        exactly({ id, recoveryCodes: current.recoveryCodes! }),
         { recoveryCodes },
       );
       if (result.affected === 1) {
@@ -211,7 +208,7 @@ export class TwoFactorService {
         await this.finishMove(enrolment);
         return true;
       }
-      current = await this.stored(TwoFactor, { id: enrolment.id, userId: enrolment.userId });
+      current = await this.stored(TwoFactor, { id });
     }
     return false;
   }
@@ -255,7 +252,7 @@ export class TwoFactorService {
         );
       }
       try {
-        await this.storeWhileEnabled(profile);
+        await this.storeWhileEnabled(profile, userId);
       } catch (error) {
         // Mostly because another request has just stored it: look again.
         failure = error;
@@ -397,7 +394,7 @@ export class TwoFactorService {
    * Clears what earlier versions kept on the agent profile: an unfinished setup,
    * and with `enabled` also an enrolment that was in use.
    */
-  private async clearProfile(userId: UserId, enabled: boolean): Promise<void> {
+  private async clearProfile(userId: UserId | FindOperator<any>, enabled: boolean): Promise<void> {
     await this.profiles.update(
       exactly({ userId, twoFactorEnabled: false, twoFactorSecret: Not(IsNull()) }),
       { twoFactorSecret: null as any, twoFactorRecoveryCodes: null as any },
@@ -417,7 +414,14 @@ export class TwoFactorService {
   private async finishMove(enrolment: TwoFactor): Promise<void> {
     if (!enrolment.confirmedAt) return;
     try {
-      await this.clearProfile(enrolment.userId, true);
+      // Of the user stored with the enrolment, compared in the database.
+      const owner = this.enrolments
+        .createQueryBuilder('enrolment')
+        .select('enrolment.userId')
+        .where('enrolment.id = :enrolmentId')
+        .getQuery();
+      const owned = Raw((userId) => `${userId} = (${owner})`, { enrolmentId: enrolment.id });
+      await this.clearProfile(owned, true);
     } catch (error) {
       this.logger.warn(
         `Could not clear user ${enrolment.userId}'s earlier two-factor data: ${(error as Error).message}`,
@@ -442,7 +446,7 @@ export class TwoFactorService {
    * clears the profile before it deletes the enrolment, so it either comes first, and
    * nothing is stored, or waits and finds the enrolment stored here.
    */
-  private async storeWhileEnabled(profile: AgentProfile): Promise<void> {
+  private async storeWhileEnabled(profile: AgentProfile, userId: UserId): Promise<void> {
     const { connection } = this.enrolments.manager;
     const { driver } = connection;
     const enrolments = connection.getMetadata(TwoFactor);
@@ -466,7 +470,7 @@ export class TwoFactorService {
           recoveryCodes: this.seal(JSON.stringify(profile.twoFactorRecoveryCodes ?? [])),
           confirmedAt: driver.preparePersistentValue(new Date(), confirmedAt),
           id: profile.id,
-          userId: profile.userId,
+          userId,
           enabled: true,
         });
       if (!/sqlite|sqljs/.test(connection.options.type)) enabled.setLock('pessimistic_read');
