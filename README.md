@@ -167,7 +167,7 @@
 
 ## Quick start
 
-The shared agent and admin pages require `@escalated-dev/escalated` 0.12.14 or later.
+The shared agent and admin pages require `@escalated-dev/escalated` 0.12.16 or later.
 
 The package is not on npm. From your app's directory, build the tagged GitHub release and install the archive (needs Git; the [Escalated installer](https://github.com/escalated-dev/escalated/blob/main/installer/README.md) runs the same build and checks the release commit). Keep `escalated-packages/` with the app so lockfile installs keep working.
 
