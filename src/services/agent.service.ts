@@ -129,11 +129,10 @@ export class AgentService {
       if (next !== undefined && affected === 0 && !(await this.has(criteria, changes))) {
         throw changed();
       }
-    } else if (next !== undefined && !(await this.has({ id, userId: owner }, {}))) {
-      // Nothing to write, but it may have been given away since it was read.
-      throw changed();
     }
-    return this.current(id);
+    if (next === undefined) return this.current(id);
+    // It may have been given away since, also when there was nothing to write.
+    return this.current(id, isStoredUserId(next, owner) ? owner : comparableUserId(next));
   }
 
   /** Whether the profile has these values as stored now. */
@@ -158,15 +157,19 @@ export class AgentService {
     return !!profile;
   }
 
-  /** `findById`, but as stored now: from the primary and past the query cache. */
-  private async current(id: number): Promise<AgentProfile> {
+  /**
+   * `findById`, but as stored now: from the primary and past the query cache.
+   * With a user, only while it is theirs.
+   */
+  private async current(id: number, userId?: UserId): Promise<AgentProfile> {
     const profile = await this.onPrimary((manager) =>
       manager.findOne(AgentProfile, {
-        where: exactly({ id }),
+        where: exactly(userId === undefined ? { id } : { id, userId }),
         relations: { departments: true },
         cache: false,
       }),
     );
+    if (!profile && userId !== undefined) throw changed();
     if (!profile) throw new NotFoundException(`Agent profile #${id} not found`);
     return profile;
   }

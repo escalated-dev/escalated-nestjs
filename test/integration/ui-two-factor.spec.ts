@@ -685,6 +685,15 @@ describe('two-factor switched on', () => {
         return found;
       });
       await expect(agents.update(id, { userId: user })).rejects.toMatchObject({ status: 409 });
+
+      // Also when it is given away after the last write.
+      const current = agents.current.bind(agents);
+      jest.spyOn(agents, 'current').mockImplementationOnce(async (...args) => {
+        await profiles.update(id, { userId: user });
+        return current(...args);
+      });
+      const change = { userId: next, displayName: 'New name' };
+      await expect(agents.update(id, change)).rejects.toMatchObject({ status: 409 });
     });
 
     it('keeps old two-factor data when the same user is sent with a leading zero', async () => {

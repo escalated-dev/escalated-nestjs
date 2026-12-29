@@ -237,12 +237,16 @@ export class TwoFactorService {
   async confirmedFor(user: UserId | null | undefined): Promise<TwoFactor | null> {
     if (user === null || user === undefined || user === '') return null;
     const userId = comparableUserId(user);
+    const confirmed = { userId, confirmedAt: Not(IsNull()) };
+    // What nearly every request needs. The rest is for users who have none here.
+    const known = await this.stored(TwoFactor, confirmed);
+    if (known) return known;
     let failure: unknown;
     for (let attempt = 0; ; attempt += 1) {
       // The profile first: a move stores the enrolment before it clears the profile, so an
       // enrolment that is gone from the profile is found here, unless it was removed.
       const profile = await this.stored(AgentProfile, { userId });
-      const enrolment = await this.stored(TwoFactor, { userId, confirmedAt: Not(IsNull()) });
+      const enrolment = await this.stored(TwoFactor, confirmed);
       if (enrolment) {
         if (attempt > 0) {
           await this.clearProfile(userId, true);
