@@ -216,6 +216,34 @@ describe.each(databases)('two-factor for string user IDs on %s', (_name, databas
     });
   });
 
+  it('does not report a role as set when the profile was away and came back', async () => {
+    await seedRolesAndPermissions(source.manager);
+    const { id: admin } = await source.getRepository(Role).findOneByOrFail({ slug: 'admin' });
+    const { id } = await profiles.save({ userId: 'user-0', roleId: admin } as any);
+    const update = profiles.update.bind(profiles);
+    const awayAndBack = () =>
+      jest.spyOn(profiles, 'update').mockImplementationOnce(async (...args) => {
+        await update(id, { userId: 'user-1' });
+        const result = await update(...args);
+        await update(id, { userId: 'user-0' });
+        return result;
+      });
+    awayAndBack();
+    const set = nest.get(UiDataService).setProfileRole('user-0', null);
+    await expect(set).rejects.toMatchObject({ status: 409 });
+    awayAndBack();
+    const updated = agents.update(id, { userId: 'user-0', roleId: null as any });
+    await expect(updated).rejects.toMatchObject({ status: 409 });
+    expect((await profiles.findOneByOrFail({ id })).roleId).toBe(admin);
+
+    // What MySQL can report for values that were the same already.
+    const unchanged = { affected: 0, raw: [], generatedMaps: [] };
+    jest.spyOn(profiles, 'update').mockResolvedValueOnce(unchanged);
+    await nest.get(UiDataService).setProfileRole('user-0', admin);
+    jest.spyOn(profiles, 'update').mockResolvedValueOnce(unchanged);
+    await agents.update(id, { userId: 'user-0', roleId: admin });
+  });
+
   it('gives no role to the next user of a profile', async () => {
     await seedRolesAndPermissions(source.manager);
     const { id: roleId } = await source.getRepository(Role).findOneByOrFail({ slug: 'admin' });

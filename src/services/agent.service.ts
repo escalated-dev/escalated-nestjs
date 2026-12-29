@@ -127,7 +127,9 @@ export class AgentService {
       const { affected } = await this.profileRepo.update(criteria, changes);
       // MySQL can also report 0 when the values were the same already.
       if (next !== undefined && affected === 0) {
-        if ((await this.legacyTwoFactor(id)).owner !== owner) throw changed();
+        const now = await this.legacyTwoFactor(id);
+        const role = changes.roleId === undefined ? now.roleId : changes.roleId;
+        if (now.owner !== owner || Number(now.roleId) !== Number(role)) throw changed();
       }
     }
     return this.current(id);

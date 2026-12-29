@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
+import { Repository, In, IsNull } from 'typeorm';
 import { Role } from '../entities/role.entity';
 import { Permission } from '../entities/permission.entity';
 import { AgentProfile } from '../entities/agent-profile.entity';
@@ -15,7 +15,7 @@ import { comparableUserId, type UserId } from '../config/user-id-column';
 /**
  * Sets the role of a profile, only while it is still this user's: it may be given to
  * another one now. MySQL can also report 0 rows when the role was the same already, so
- * the owner is then read as stored now: from the primary and past the query cache.
+ * both are then read as stored now: from the primary and past the query cache.
  */
 export async function setProfileRole(
   profiles: Repository<AgentProfile>,
@@ -26,7 +26,8 @@ export async function setProfileRole(
   if (affected !== 0) return;
   const runner = profiles.manager.connection.createQueryRunner('master');
   try {
-    if (await runner.manager.findOne(AgentProfile, { where: owned, cache: false })) return;
+    const where = { ...owned, roleId: roleId ?? IsNull() };
+    if (await runner.manager.findOne(AgentProfile, { where, cache: false })) return;
   } finally {
     await runner.release();
   }
