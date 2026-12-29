@@ -29,7 +29,7 @@ import {
 } from '../access/two-factor-session';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
 import { missingUserMessage } from '../config/request-user';
-import type { UserId } from '../config/user-id-column';
+import { canonicalUserId, type UserId } from '../config/user-id-column';
 import type { TwoFactor } from '../entities/two-factor.entity';
 import { ESCALATED_ROUTE_GROUP, EscalatedStaffGuard } from '../guards/escalated-route.guard';
 import { TwoFactorService } from '../services/two-factor.service';
@@ -257,9 +257,9 @@ export class TwoFactorController {
     return this.screen(req) ? redirect(target) : { redirect: target };
   }
 
-  private async limit(req: any, userId: unknown): Promise<void> {
+  private async limit(req: any, userId: UserId): Promise<void> {
     const { isBlocked, timeToBlockExpire } = await this.throttle.increment(
-      `escalated:two-factor:${String(userId ?? req?.ip ?? 'unknown')}`,
+      `escalated:two-factor:${canonicalUserId(userId)}`,
       VERIFY_WINDOW_MS,
       VERIFY_LIMIT,
       VERIFY_WINDOW_MS,

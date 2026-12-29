@@ -113,6 +113,22 @@ describe('two-factor for user IDs above 2^53', () => {
     await neighbour.untouched();
   });
 
+  it('counts attempts of one user together, however the ID is written', async () => {
+    await enrol(USER);
+    const attempt = (id: string) =>
+      controller
+        .disable(
+          { code: '000000x' },
+          { user: { id }, session: {}, headers: { accept: 'application/json' } },
+        )
+        .catch((e) => e);
+    for (const id of [USER, `0${USER}`, USER, `0${USER}`, USER]) {
+      expect((await attempt(id)).getStatus()).toBe(422);
+    }
+    expect((await attempt(`0${USER}`)).getStatus()).toBe(429);
+    expect((await attempt(NEIGHBOUR))?.getStatus?.()).not.toBe(429);
+  });
+
   it('names the right user in the log', async () => {
     const { recovery } = await enrol(USER);
     const log = jest.spyOn((controller as any).logger, 'log');
