@@ -863,6 +863,31 @@ describe('two-factor switched on', () => {
       }
     });
 
+    it('shows a stored setup when it cannot be read again', async () => {
+      const { user } = staff(w);
+      const save = Repository.prototype.save as any;
+      let read: jest.SpyInstance | undefined;
+      const spy = jest.spyOn(Repository.prototype, 'save').mockImplementationOnce(async function (
+        this: Repository<any>,
+        ...args: any[]
+      ) {
+        const saved = await save.apply(this, args);
+        read = jest
+          .spyOn(Repository.prototype, 'findOne')
+          .mockRejectedValueOnce(new Error('connection lost'));
+        return saved;
+      } as any);
+      let shown: string[];
+      try {
+        shown = (await w.service.setup(user, 'user@example.com')).recovery_codes;
+      } finally {
+        spy.mockRestore();
+        read?.mockRestore();
+      }
+      const kept = (await w.service.pendingFor(user))!;
+      expect(w.service.recoveryCodes(kept)).toEqual(shown);
+    });
+
     it('refuses a setup that was replaced before its save returned', async () => {
       const { user } = staff(w);
       let shown: string[] = [];

@@ -305,8 +305,9 @@ export class TwoFactorService {
       }
       throw error;
     }
-    // Others see the row before `save` returns, and may have replaced it by now.
-    const kept = await this.stored(TwoFactor, { userId });
+    // Others see the row before `save` returns, and may have replaced it by now. It is
+    // stored, so when this cannot be read the setup is still shown.
+    const kept = await this.stored(TwoFactor, { userId }).catch(() => pending);
     if (kept?.secret !== pending.secret) throw replaced();
     return { qr_uri: this.qrUri(secret, label), recovery_codes: recoveryCodes };
   }
