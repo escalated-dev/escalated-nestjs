@@ -2,7 +2,7 @@ import { Controller, INestApplication, Post, Req } from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import session from 'express-session';
 import { Secret, TOTP } from 'otpauth';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, QueryFailedError, Repository } from 'typeorm';
 import { AgentProfile, Department, EscalatedSettings, TwoFactor } from '../../src/entities';
 import { ApiTokenGuard } from '../../src/guards/api-token.guard';
 import { AgentService } from '../../src/services/agent.service';
@@ -620,6 +620,37 @@ describe('two-factor switched on', () => {
 
       await expect(agents.create({ userId: user })).rejects.toMatchObject({ status: 409 });
       expect(await profiles.countBy({ userId: user })).toBe(1);
+
+      // The same department twice is refused too, but not because of a profile.
+      const { user: third } = staff(w);
+      const twice = [department, { id: String(department.id) }] as any;
+      const refused = await agents.create({ userId: third, departments: twice }).catch((e) => e);
+      expect(refused).toBeInstanceOf(QueryFailedError);
+      expect(await profiles.countBy({ userId: third })).toBe(0);
+    });
+
+    it('writes to the profile only while something is left there', async () => {
+      const { user, secret } = await legacy();
+      const writes = jest.spyOn(profiles, 'update');
+      const enrolment = (await w.service.confirmedFor(user))!;
+      expect(writes).toHaveBeenCalledTimes(1);
+      expect(await w.service.verifyAndConsume(enrolment, code(secret))).toBe(true);
+      expect(await w.service.useRecoveryCode(enrolment, 'OLD1-OLD2')).toBe(true);
+      await w.service.disableOwn(user, () => undefined);
+      await w.service.reset(user);
+      expect(writes).toHaveBeenCalledTimes(1);
+
+      // An unfinished setup of an earlier version.
+      for (const remove of ['disableOwn', 'reset'] as const) {
+        writes.mockClear();
+        await profiles.save({
+          ...(await profiles.findOneByOrFail({ userId: user })),
+          twoFactorSecret: secret,
+        });
+        await w.service[remove](user, () => undefined);
+        expect(writes).toHaveBeenCalledTimes(1);
+        expect((await profiles.findOneByOrFail({ userId: user })).twoFactorSecret).toBeNull();
+      }
     });
 
     it('does not take a profile back when its user is sent unchanged', async () => {

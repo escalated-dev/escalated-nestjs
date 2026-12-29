@@ -6,7 +6,7 @@ import { AgentCapacity } from '../entities/agent-capacity.entity';
 import { Skill } from '../entities/skill.entity';
 import { AgentSkill } from '../entities/agent-skill.entity';
 import { Ticket } from '../entities/ticket.entity';
-import { UserId } from '../config/user-id-column';
+import { comparableUserId, UserId } from '../config/user-id-column';
 import { exactly, isUniqueViolation, TwoFactorService } from './two-factor.service';
 
 export interface AgentSkillAssignment {
@@ -83,8 +83,11 @@ export class AgentService {
     // Without an ID, so this always inserts and never changes an existing profile.
     const { id: _id, ...values } = withoutTwoFactor(data);
     const profile = this.profileRepo.create(values);
-    const saved = await this.profileRepo.save(profile).catch((error) => {
-      if (!isUniqueViolation(error)) throw error;
+    const saved = await this.profileRepo.save(profile).catch(async (error) => {
+      // It can also come from the departments.
+      const exists =
+        isUniqueViolation(error) && (await this.hasProfile(data.userId).catch(() => false));
+      if (!exists) throw error;
       throw new ConflictException(`User #${data.userId} already has an agent profile`);
     });
 
@@ -121,6 +124,14 @@ export class AgentService {
       await this.profileRepo.update(id, changes);
     }
     return this.current(id);
+  }
+
+  private async hasProfile(user: UserId | undefined): Promise<boolean> {
+    const profile = await this.onPrimary((manager) => {
+      const userId = comparableUserId(user, manager.connection.options.type);
+      return manager.findOne(AgentProfile, { where: exactly({ userId }), cache: false });
+    });
+    return !!profile;
   }
 
   /** `findById`, but as stored now: from the primary and past the query cache. */

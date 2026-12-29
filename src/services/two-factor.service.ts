@@ -407,10 +407,15 @@ export class TwoFactorService {
     const profile = await this.stored(AgentProfile, { userId });
     if (!profile) return;
     const { id } = profile;
-    await this.profiles.update(
-      exactly({ id, userId, twoFactorEnabled: false, twoFactorSecret: Not(IsNull()) }),
-      { twoFactorSecret: null as any, twoFactorRecoveryCodes: null as any },
-    );
+    // Nothing is stored there any more, so what is absent now stays absent.
+    if (!profile.twoFactorEnabled) {
+      if (profile.twoFactorSecret === null) return;
+      await this.profiles.update(
+        exactly({ id, userId, twoFactorEnabled: false, twoFactorSecret: Not(IsNull()) }),
+        { twoFactorSecret: null as any, twoFactorRecoveryCodes: null as any },
+      );
+      return;
+    }
     if (!enabled) return;
     await this.profiles.update(exactly({ id, userId, twoFactorEnabled: true }), {
       twoFactorEnabled: false,
