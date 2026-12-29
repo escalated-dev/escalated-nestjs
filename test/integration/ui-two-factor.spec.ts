@@ -1184,6 +1184,39 @@ describe('two-factor switched on', () => {
       expect(await enrolmentOf(user)).not.toBeNull();
     });
 
+    it('counts one attempt when the enrolment changes meanwhile', async () => {
+      const { user, recovery } = await passed(); // the first attempt
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        await user.request(DISABLE, { body: { code: 'abcdef' }, json: true });
+      }
+      const check = w.service.recoveryCodesWithout.bind(w.service);
+      let calls = 0;
+      const spy = jest.spyOn(w.service, 'recoveryCodesWithout').mockImplementation((...args) => {
+        calls += 1;
+        return check(...args);
+      });
+      const rows = w.source.getRepository(TwoFactor);
+      const remove = Repository.prototype.delete;
+      const race = jest
+        .spyOn(Repository.prototype, 'delete')
+        .mockImplementationOnce(async function (this: Repository<any>, criteria: any) {
+          await rows.update(criteria.id, { lastUsedStep: 1 });
+          return remove.call(this, criteria);
+        });
+      try {
+        const res = await user.request(DISABLE, {
+          body: { recovery_code: recovery[1] },
+          json: true,
+        });
+        expect(res.status).toBe(200);
+      } finally {
+        race.mockRestore();
+        spy.mockRestore();
+      }
+      expect(calls).toBe(2);
+      expect(await enrolmentOf(user)).toBeNull();
+    });
+
     it('needs a code for a setup confirmed after it was read', async () => {
       const user = staff(w);
       const setup = await w.service.setup(user.user, 'user@example.com');

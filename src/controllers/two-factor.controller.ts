@@ -133,8 +133,11 @@ export class TwoFactorController {
   async disable(@Body() body: any, @Req() req: any) {
     this.scripted(req);
     const userId = this.userId(req);
+    let counted = false;
     await this.twoFactor.disableOwn(userId, async (enrolment) => {
-      await this.limit(req, enrolment);
+      // Called again for the same enrolment when it changed meanwhile: still one attempt.
+      if (!counted) await this.limit(req, enrolment);
+      counted = true;
       await this.requireCode(req, userId, body, enrolment, false);
     });
     if (!this.screen(req)) return { enabled: false };

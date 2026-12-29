@@ -12,6 +12,27 @@ import { AgentProfile } from '../entities/agent-profile.entity';
 import { seedRolesAndPermissions } from '../access/permission-seed';
 import { comparableUserId, type UserId } from '../config/user-id-column';
 
+/**
+ * Sets the role of a profile, only while it is still this user's: it may be given to
+ * another one now. MySQL can also report 0 rows when the role was the same already, so
+ * the owner is then read as stored now: from the primary and past the query cache.
+ */
+export async function setProfileRole(
+  profiles: Repository<AgentProfile>,
+  owned: { id: number; userId: UserId },
+  roleId: number | null,
+): Promise<void> {
+  const { affected } = await profiles.update(owned, { roleId: roleId as number });
+  if (affected !== 0) return;
+  const runner = profiles.manager.connection.createQueryRunner('master');
+  try {
+    if (await runner.manager.findOne(AgentProfile, { where: owned, cache: false })) return;
+  } finally {
+    await runner.release();
+  }
+  throw new ConflictException('The agent profile has just been changed. Please try again.');
+}
+
 @Injectable()
 export class RoleService {
   constructor(
@@ -112,11 +133,7 @@ export class RoleService {
     const profiles = this.roleRepo.manager.getRepository(AgentProfile);
     const profile = await profiles.findOne({ where: { userId } });
     if (profile) {
-      // Only while the profile is still this user's: it may be given to another one now.
-      const { affected } = await profiles.update({ id: profile.id, userId }, { roleId: role.id });
-      if (affected === 0 && !(await profiles.existsBy({ id: profile.id, userId }))) {
-        throw new ConflictException('The agent profile has just been changed. Please try again.');
-      }
+      await setProfileRole(profiles, { id: profile.id, userId }, role.id);
     } else {
       await profiles.save(profiles.create({ userId, roleId: role.id }));
     }

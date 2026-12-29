@@ -198,6 +198,8 @@ describe.each(databases)('two-factor for string user IDs on %s', (_name, databas
         await update(id, { userId: next });
         return update(...args);
       });
+    // What a lagging replica or the query cache would still answer.
+    jest.spyOn(profiles, 'existsBy').mockResolvedValue(true);
     giveAway('user-1');
     const assigned = nest.get(RoleService).assignRole('user-0', 'admin');
     await expect(assigned).rejects.toMatchObject({ status: 409 });

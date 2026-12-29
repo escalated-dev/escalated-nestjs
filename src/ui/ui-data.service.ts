@@ -1,4 +1,4 @@
-import { ConflictException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import {
   NOT_SOLVED_STATUS_PARAMS,
   notSolvedStatusSql,
@@ -18,6 +18,7 @@ import { Ticket } from '../entities/ticket.entity';
 import { TicketFollower } from '../entities/ticket-follower.entity';
 import { SatisfactionRating } from '../entities/satisfaction-rating.entity';
 import { ReplyService } from '../services/reply.service';
+import { setProfileRole } from '../services/role.service';
 import { serializeAttachment } from './serializers';
 import { TicketService } from '../services/ticket.service';
 import { CannedResponseService } from '../services/canned-response.service';
@@ -915,12 +916,7 @@ export class UiDataService {
       userIdColumnType() === 'int' && /^\d+$/.test(userId) ? Number(userId) : userId;
     const profile = await this.profiles.findOne({ where: { userId: key } });
     if (profile) {
-      // Only while the profile is still this user's: it may be given to another one now.
-      const theirs = { id: profile.id, userId: key };
-      const { affected } = await this.profiles.update(theirs, { roleId: roleId as number });
-      if (affected === 0 && !(await this.profiles.existsBy(theirs))) {
-        throw new ConflictException('The agent profile has just been changed. Please try again.');
-      }
+      await setProfileRole(this.profiles, { id: profile.id, userId: key }, roleId);
     } else if (roleId != null) {
       await this.profiles.save(this.profiles.create({ userId: key, roleId }));
     }
