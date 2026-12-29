@@ -1,6 +1,6 @@
 import { ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Repository, In, IsNull } from 'typeorm';
+import { FindOptionsWhere, EntityManager, Repository, In, IsNull } from 'typeorm';
 import { AgentProfile } from '../entities/agent-profile.entity';
 import { AgentCapacity } from '../entities/agent-capacity.entity';
 import { Skill } from '../entities/skill.entity';
@@ -126,13 +126,25 @@ export class AgentService {
       const criteria = next === undefined ? { id } : { id, userId: owner };
       const { affected } = await this.profileRepo.update(criteria, changes);
       // MySQL can also report 0 when the values were the same already.
-      if (next !== undefined && affected === 0) {
-        const now = await this.legacyTwoFactor(id);
-        const role = changes.roleId === undefined ? now.roleId : changes.roleId;
-        if (now.owner !== owner || Number(now.roleId) !== Number(role)) throw changed();
+      if (next !== undefined && affected === 0 && !(await this.has(criteria, changes))) {
+        throw changed();
       }
     }
     return this.current(id);
+  }
+
+  /** Whether the profile has these values as stored now. */
+  private async has(
+    criteria: FindOptionsWhere<AgentProfile>,
+    values: Partial<AgentProfile>,
+  ): Promise<boolean> {
+    const where: Record<string, unknown> = { ...criteria };
+    for (const [name, value] of Object.entries(values)) {
+      if (value !== undefined) where[name] = value ?? IsNull();
+    }
+    return !!(await this.onPrimary((manager) =>
+      manager.findOne(AgentProfile, { where, cache: false }),
+    ));
   }
 
   private async hasProfile(user: UserId | undefined): Promise<boolean> {
