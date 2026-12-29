@@ -65,7 +65,7 @@ export class AgentService {
 
   async findByUserId(userId: UserId): Promise<AgentProfile> {
     const profile = await this.profileRepo.findOne({
-      where: { userId },
+      where: { userId: comparableUserId(userId) },
       relations: { departments: true },
     });
     if (!profile) throw new NotFoundException(`Agent profile for user #${userId} not found`);
@@ -74,7 +74,7 @@ export class AgentService {
 
   async getSkillsForUser(userId: UserId): Promise<AgentSkill[]> {
     return this.agentSkillRepo.find({
-      where: { userId },
+      where: { userId: comparableUserId(userId) },
       relations: { skill: true },
     });
   }

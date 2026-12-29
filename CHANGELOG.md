@@ -17,13 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- Turning two-factor off needs an authenticator or recovery code, on the settings page and for API clients. It shares the challenge's limit of 5 attempts per user per minute. An unfinished setup is still removed without a code.
+- Turning two-factor off needs an authenticator or recovery code, on the settings page and for API clients. It shares the challenge's limit of 5 attempts per user per minute, counted per enrolment. An unfinished setup is still removed without a code.
 - A recovery code can be used only once, also by two sign-ins at the same moment.
 - Two-factor checks read the enrolment from the primary database and past TypeORM's query cache, so an enrolment confirmed a moment ago is always asked for.
 - Moving a two-factor enrolment from the agent profile always clears the unsealed secret there. One left by an interrupted move is cleared at the next sign-in with a code. Turning two-factor off or resetting it at the same moment no longer lets the old enrolment come back. While it cannot be moved, requests are refused rather than let in without the challenge.
 - Giving an agent profile to another user (`AgentService.update` or `PUT /admin/agents/:id` with a new `userId`) first moves the previous user's two-factor enrolment off the profile, and no longer hands it to the new user.
-- Changing an agent profile with its current `userId` in the request (`AgentService.update` or `PUT /admin/agents/:id`) answers 409 when the profile is given to another user at the same moment. The new user no longer gets the change, such as a role. With number keys, `042` is the same user as `42` there.
-- With `ESCALATED_USER_KEY_TYPE=string` on MySQL and MariaDB, two-factor compares user IDs as text, so user `42` is no longer taken for user `042`.
+- Changing an agent profile with its current `userId` in the request (`AgentService.update` or `PUT /admin/agents/:id`) answers 409 when the profile is given to another user at the same moment. The new user no longer gets the change, such as a role. With number keys, `042` is the same user as `42` there. The users screen's roles picker and the role sync at SSO sign-in no longer give the new user a role either.
+- With `ESCALATED_USER_KEY_TYPE=string` on MySQL and MariaDB, user IDs are compared as text for two-factor, permissions, agent profiles, API tokens and customer tickets, so user `42` is no longer taken for user `042`.
 - Confirming a two-factor setup that a newer setup has just replaced is refused. Of two setups started at the same moment, one is kept and the other gets a 409 to try again.
 
 ### Upgrading

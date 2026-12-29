@@ -3,10 +3,16 @@ process.env.ESCALATED_USER_KEY_TYPE = 'string';
 
 import { Secret, TOTP } from 'otpauth';
 import { DataSource, DataSourceOptions, Repository } from 'typeorm';
-import { AgentProfile, TwoFactor } from '../../src/entities';
+import { seedRolesAndPermissions } from '../../src/access/permission-seed';
+import { TwoFactorController } from '../../src/controllers/two-factor.controller';
+import { AgentProfile, Role, TwoFactor } from '../../src/entities';
 import { AgentService } from '../../src/services/agent.service';
+import { AgentStatusService } from '../../src/services/agent-status.service';
+import { RoleService } from '../../src/services/role.service';
 import { TwoFactorService } from '../../src/services/two-factor.service';
+import { UiDataService } from '../../src/ui/ui-data.service';
 import { bootEscalatedModule } from './boot-escalated-module';
+import { guardFor } from './ui-harness';
 
 jest.setTimeout(120000);
 
@@ -25,10 +31,13 @@ if (process.env.ESCALATED_TEST_MYSQL_URL)
     { type: 'mysql', url: process.env.ESCALATED_TEST_MYSQL_URL, dropSchema: true },
   ]);
 
+const JSON_ONLY = { accept: 'application/json' };
+
 const code = (secret: string) =>
   new TOTP({ secret: Secret.fromBase32(secret), digits: 6, period: 30 }).generate();
 
 describe.each(databases)('two-factor for string user IDs on %s', (_name, database) => {
+  let nest: Awaited<ReturnType<typeof bootEscalatedModule>>;
   let source: DataSource;
   let service: TwoFactorService;
   let agents: AgentService;
@@ -36,9 +45,15 @@ describe.each(databases)('two-factor for string user IDs on %s', (_name, databas
   let enrolments: Repository<TwoFactor>;
 
   beforeEach(async () => {
-    const nest = await bootEscalatedModule({
+    nest = await bootEscalatedModule({
       database,
-      escalated: { access: { twoFactor: true }, twoFactor: { secret: 'test-two-factor-key' } },
+      escalated: {
+        access: { twoFactor: true, rolesPermissions: true },
+        twoFactor: { secret: 'test-two-factor-key' },
+        adminGuard: guardFor('admin'),
+        agentGuard: guardFor('agent'),
+        ui: { enabled: true },
+      },
     });
     source = nest.get(DataSource);
     await source.initialize();
@@ -48,7 +63,9 @@ describe.each(databases)('two-factor for string user IDs on %s', (_name, databas
     profiles = source.getRepository(AgentProfile);
     enrolments = source.getRepository(TwoFactor);
   });
-  afterEach(() => source.destroy());
+  afterEach(async () => {
+    if (source.isInitialized) await source.destroy();
+  });
 
   /** An enrolment that an earlier version left on the profile. */
   async function legacy(userId: number | string) {
@@ -106,5 +123,92 @@ describe.each(databases)('two-factor for string user IDs on %s', (_name, databas
     const kept = (await service.confirmedFor(42))!;
     expect(service.acceptedStep(kept, code(mine.secret))).not.toBeNull();
     expect(await profiles.findOneByOrFail({ id: other.id })).toEqual(before);
+  });
+
+  const attempt = (id: string) =>
+    nest
+      .get(TwoFactorController)
+      .disable({ code: '000000x' }, { user: { id }, session: {}, headers: JSON_ONLY })
+      .catch((error) => error.getStatus?.() ?? error.message);
+
+  it('counts no attempts while there is no code to guess', async () => {
+    await service.setup('Alice', 'alice@example.com');
+    for (let time = 0; time < 7; time += 1) {
+      expect(await attempt('Alice')).toEqual({ enabled: false });
+    }
+  });
+
+  it('counts attempts per enrolment, whichever user IDs the database finds it by', async () => {
+    await service.setup('Alice', 'alice@example.com');
+    await enrolments.update({ userId: 'Alice' }, { confirmedAt: new Date() });
+    // MySQL's default collation ignores case.
+    const other = database.type === 'mysql' ? 'alice' : 'Alice';
+    for (const id of ['Alice', other, 'Alice', other, 'Alice']) {
+      expect(await attempt(id)).toBe(422);
+    }
+    expect(await attempt(other)).toBe(429);
+
+    // An old enrolment that cannot be moved is not removed or passed.
+    const { id } = await legacy('Bob');
+    jest.spyOn(service as any, 'storeWhileEnabled').mockRejectedValue(new Error('connection lost'));
+    expect(await attempt('Bob')).toBe('connection lost');
+    expect((await profiles.findOneByOrFail({ id })).twoFactorEnabled).toBe(true);
+  });
+
+  it("does not let user 42 in with the role of user '042'", async () => {
+    const roles = source.getRepository(Role);
+    await seedRolesAndPermissions(source.manager);
+    const { id: roleId } = await roles.findOneByOrFail({ slug: 'admin' });
+    const { id } = await profiles.save({ userId: '042', roleId } as any);
+    await service.setup('042', 'other@example.com');
+    await enrolments.update({ userId: '042' }, { confirmedAt: new Date() });
+
+    const app = nest.createNestApplication({ logger: false });
+    await app.listen(0, '127.0.0.1');
+    try {
+      const base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
+      // The host guard of these tests gives the ID as a number.
+      const open = async (user: number) =>
+        (
+          await fetch(`${base}/escalated/admin/departments`, {
+            headers: { ...JSON_ONLY, 'x-role': 'admin,agent', 'x-user': String(user) },
+          })
+        ).status;
+      expect(await open(42)).toBe(403);
+
+      // Neither do the other lookups take one for the other.
+      await expect(agents.findByUserId(42)).rejects.toThrow('not found');
+      expect(await nest.get(AgentStatusService).get(42)).toBe('offline');
+      await nest.get(RoleService).assignRole(42, 'admin');
+      expect((await profiles.findOneByOrFail({ id })).userId).toBe('042');
+      expect(await profiles.count()).toBe(2);
+      expect(await open(42)).toBe(200);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('gives no role to the next user of a profile', async () => {
+    await seedRolesAndPermissions(source.manager);
+    const { id: roleId } = await source.getRepository(Role).findOneByOrFail({ slug: 'admin' });
+    const { id } = await profiles.save({ userId: 'user-0' } as any);
+    const update = profiles.update.bind(profiles);
+    const giveAway = (next: string) =>
+      jest.spyOn(profiles, 'update').mockImplementationOnce(async (...args) => {
+        await update(id, { userId: next });
+        return update(...args);
+      });
+    giveAway('user-1');
+    const assigned = nest.get(RoleService).assignRole('user-0', 'admin');
+    await expect(assigned).rejects.toMatchObject({ status: 409 });
+    giveAway('user-2');
+    const set = nest.get(UiDataService).setProfileRole('user-1', roleId);
+    await expect(set).rejects.toMatchObject({ status: 409 });
+    expect(await profiles.findOneByOrFail({ id })).toMatchObject({
+      userId: 'user-2',
+      roleId: null,
+    });
+    await nest.get(UiDataService).setProfileRole('user-2', roleId);
+    expect((await profiles.findOneByOrFail({ id })).roleId).toBe(roleId);
   });
 });

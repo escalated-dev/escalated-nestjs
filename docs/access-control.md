@@ -156,7 +156,7 @@ Then set `access: { twoFactor: true }` or `ESCALATED_TWO_FACTOR=true`.
   `POST /escalated/two-factor/challenge`. Success regenerates the session id
   (keeping its data), marks the session for that user and returns to the page
   they asked for. Failure is a validation error on the field sent. The
-  challenge and `disable` share five attempts per user per minute; then 429.
+  challenge and `disable` share five attempts per enrolment per minute; then 429.
 - Eight single-use recovery codes are issued at setup. A code that signs
   someone in is removed.
 - Enrolment, `GET /escalated/admin/settings/two-factor`

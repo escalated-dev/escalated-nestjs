@@ -3,6 +3,7 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
+import { comparableUserId, type UserId } from '../config/user-id-column';
 import { AgentProfile } from '../entities/agent-profile.entity';
 import { EscalatedPlugin } from '../entities/plugin.entity';
 import { Role } from '../entities/role.entity';
@@ -402,7 +403,9 @@ export class PluginRegistry {
     const user = this.options.userResolver?.(request) ?? request?.user;
     const userId = user?.id ?? request?.apiUserId;
     if (userId === undefined || userId === null) return false;
-    const profile = await this.profiles.findOne({ where: { userId } });
+    const profile = await this.profiles.findOne({
+      where: { userId: comparableUserId(userId as UserId) },
+    });
     if (!profile?.roleId) return false;
     const role = await this.roles.findOne({
       where: { id: profile.roleId },

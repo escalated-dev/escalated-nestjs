@@ -4,7 +4,7 @@ import { Repository } from 'typeorm';
 import * as crypto from 'crypto';
 import { AgentProfile } from '../entities/agent-profile.entity';
 import { ApiToken } from '../entities/api-token.entity';
-import { UserId } from '../config/user-id-column';
+import { comparableUserId, type UserId } from '../config/user-id-column';
 
 /**
  * The value stored for an API token: the SHA-256 hex digest of the plain
@@ -42,7 +42,7 @@ export class ApiTokenService {
 
   async findAll(userId?: UserId): Promise<ApiToken[]> {
     const where: any = {};
-    if (userId) where.userId = userId;
+    if (userId) where.userId = comparableUserId(userId);
     return this.tokenRepo.find({ where, order: { createdAt: 'DESC' } });
   }
 

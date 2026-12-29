@@ -1,4 +1,4 @@
-import { Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { ConflictException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import {
   NOT_SOLVED_STATUS_PARAMS,
   notSolvedStatusSql,
@@ -7,7 +7,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, In, Repository, SelectQueryBuilder } from 'typeorm';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
-import { userIdColumnType, type UserId } from '../config/user-id-column';
+import { comparableUserId, userIdColumnType, type UserId } from '../config/user-id-column';
 import { TicketAccess } from '../config/ticket-access';
 import { AgentProfile } from '../entities/agent-profile.entity';
 import { Contact } from '../entities/contact.entity';
@@ -339,7 +339,9 @@ export class UiDataService {
     scope: { requesterId?: UserId } = {},
   ): Promise<SelectQueryBuilder<Ticket>> {
     if (scope.requesterId != null) {
-      query.andWhere('ticket.requesterId = :requester', { requester: scope.requesterId });
+      query.andWhere('ticket.requesterId = :requester', {
+        requester: comparableUserId(scope.requesterId),
+      });
     }
     if (typeof filters.status === 'string' && filters.status) {
       query.andWhere('status.slug = :status', { status: filters.status });
@@ -913,7 +915,12 @@ export class UiDataService {
       userIdColumnType() === 'int' && /^\d+$/.test(userId) ? Number(userId) : userId;
     const profile = await this.profiles.findOne({ where: { userId: key } });
     if (profile) {
-      await this.profiles.update(profile.id, { roleId: roleId as number });
+      // Only while the profile is still this user's: it may be given to another one now.
+      const theirs = { id: profile.id, userId: key };
+      const { affected } = await this.profiles.update(theirs, { roleId: roleId as number });
+      if (affected === 0 && !(await this.profiles.existsBy(theirs))) {
+        throw new ConflictException('The agent profile has just been changed. Please try again.');
+      }
     } else if (roleId != null) {
       await this.profiles.save(this.profiles.create({ userId: key, roleId }));
     }

@@ -29,7 +29,7 @@ import {
 } from '../access/two-factor-session';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
 import { missingUserMessage } from '../config/request-user';
-import { canonicalUserId, type UserId } from '../config/user-id-column';
+import type { UserId } from '../config/user-id-column';
 import type { TwoFactor } from '../entities/two-factor.entity';
 import { ESCALATED_ROUTE_GROUP, EscalatedStaffGuard } from '../guards/escalated-route.guard';
 import { TwoFactorService } from '../services/two-factor.service';
@@ -133,10 +133,10 @@ export class TwoFactorController {
   async disable(@Body() body: any, @Req() req: any) {
     this.scripted(req);
     const userId = this.userId(req);
-    await this.limit(req, userId);
-    await this.twoFactor.disableOwn(userId, (enrolment) =>
-      this.requireCode(req, userId, body, enrolment, false),
-    );
+    await this.twoFactor.disableOwn(userId, async (enrolment) => {
+      await this.limit(req, enrolment);
+      await this.requireCode(req, userId, body, enrolment, false);
+    });
     if (!this.screen(req)) return { enabled: false };
     return back(routeUrl('escalated.admin.two-factor.index'), {
       success: 'Two-factor authentication disabled.',
@@ -163,10 +163,9 @@ export class TwoFactorController {
   @TwoFactorRoute('challenge')
   async verify(@Body() body: any, @Req() req: any) {
     const userId = this.userId(req);
-    await this.limit(req, userId);
-
     const enrolment = await this.twoFactor.confirmedFor(userId);
     if (!enrolment) return this.leave(req);
+    await this.limit(req, enrolment);
     if (!hasSession(req)) {
       throw new ForbiddenException(
         'Two-factor authentication needs a session: mount a session middleware on the host (req.session), or install express-session and set a key (session.secret, ESCALATED_SESSION_SECRET or twoFactor.secret) so Escalated mounts its own.',
@@ -257,9 +256,13 @@ export class TwoFactorController {
     return this.screen(req) ? redirect(target) : { redirect: target };
   }
 
-  private async limit(req: any, userId: UserId): Promise<void> {
+  /**
+   * Counts an attempt, before any code is checked. By the enrolment: the database may
+   * find one user by several spellings of their ID.
+   */
+  private async limit(req: any, enrolment: TwoFactor): Promise<void> {
     const { isBlocked, timeToBlockExpire } = await this.throttle.increment(
-      `escalated:two-factor:${canonicalUserId(userId)}`,
+      `escalated:two-factor:${enrolment.id}`,
       VERIFY_WINDOW_MS,
       VERIFY_LIMIT,
       VERIFY_WINDOW_MS,

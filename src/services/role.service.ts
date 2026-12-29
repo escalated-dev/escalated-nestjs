@@ -1,11 +1,16 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
 import { Role } from '../entities/role.entity';
 import { Permission } from '../entities/permission.entity';
 import { AgentProfile } from '../entities/agent-profile.entity';
 import { seedRolesAndPermissions } from '../access/permission-seed';
-import type { UserId } from '../config/user-id-column';
+import { comparableUserId, type UserId } from '../config/user-id-column';
 
 @Injectable()
 export class RoleService {
@@ -100,13 +105,18 @@ export class RoleService {
    * admin before switching roles & permissions on, as Laravel's
    * `escalated:roles:assign`.
    */
-  async assignRole(userId: UserId, roleSlug: string): Promise<Role> {
+  async assignRole(user: UserId, roleSlug: string): Promise<Role> {
+    const userId = comparableUserId(user);
     const role = await this.roleRepo.findOne({ where: { slug: roleSlug } });
     if (!role) throw new NotFoundException(`Role ${roleSlug} not found`);
     const profiles = this.roleRepo.manager.getRepository(AgentProfile);
     const profile = await profiles.findOne({ where: { userId } });
     if (profile) {
-      await profiles.update(profile.id, { roleId: role.id });
+      // Only while the profile is still this user's: it may be given to another one now.
+      const { affected } = await profiles.update({ id: profile.id, userId }, { roleId: role.id });
+      if (affected === 0 && !(await profiles.existsBy({ id: profile.id, userId }))) {
+        throw new ConflictException('The agent profile has just been changed. Please try again.');
+      }
     } else {
       await profiles.save(profiles.create({ userId, roleId: role.id }));
     }

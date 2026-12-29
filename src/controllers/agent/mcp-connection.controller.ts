@@ -17,6 +17,7 @@ import type { Response } from 'express';
 import { Repository } from 'typeorm';
 import { AccessControlService } from '../../access/access-control.service';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../../config/escalated.config';
+import { comparableUserId } from '../../config/user-id-column';
 import { ApiToken } from '../../entities/api-token.entity';
 import { EscalatedAgentGuard } from '../../guards/escalated-route.guard';
 import { McpSettings, MCP_TOKEN_NAME_PREFIX } from '../../mcp/mcp-settings';
@@ -128,7 +129,7 @@ export class McpConnectionController {
     const userId = this.access.userId(req);
     if (userId === null || userId === undefined) return [];
     return this.repo.find({
-      where: { userId: userId as any, kind: MCP_TOKEN_KIND },
+      where: { userId: comparableUserId(userId), kind: MCP_TOKEN_KIND },
       order: { createdAt: 'DESC', id: 'DESC' },
     });
   }
