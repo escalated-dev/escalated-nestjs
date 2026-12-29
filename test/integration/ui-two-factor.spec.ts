@@ -653,16 +653,42 @@ describe('two-factor switched on', () => {
       }
     });
 
-    it('does not take a profile back when its user is sent unchanged', async () => {
+    it('changes nothing for the next user when the previous one is sent', async () => {
       const { user } = staff(w);
       const { user: next } = staff(w);
       const { id } = await profiles.save({ userId: user } as any);
       before(profiles, 'update', () => profiles.update(id, { userId: next }));
-      await w.app.get(AgentService).update(id, { userId: user, displayName: 'New name' });
-      expect(await profiles.findOneByOrFail({ id })).toMatchObject({
-        userId: next,
-        displayName: 'New name',
-      });
+      const agents = w.app.get(AgentService);
+      const change = { userId: user, displayName: 'New name', roleId: 7 };
+      await expect(agents.update(id, change)).rejects.toMatchObject({ status: 409 });
+      const theirs = { userId: next, displayName: null, roleId: null };
+      expect(await profiles.findOneByOrFail({ id })).toMatchObject(theirs);
+
+      // Without a user the profile is meant, whoever has it.
+      expect(await agents.update(id, { displayName: 'Desk 1' })).toMatchObject({ userId: next });
+      // MySQL can count only the rows whose values changed.
+      jest.spyOn(profiles, 'update').mockResolvedValueOnce({ affected: 0 } as any);
+      const same = { userId: next, displayName: 'Desk 1' };
+      expect(await agents.update(id, same)).toMatchObject(same);
+    });
+
+    it('never gives the next user a role meant for the previous one', async () => {
+      const agents = w.app.get(AgentService);
+      const pause = () => new Promise((resolve) => setTimeout(resolve, Math.random() * 4));
+      for (let round = 0; round < 200; round += 1) {
+        const { user } = staff(w);
+        const { user: next } = staff(w);
+        const { id } = await profiles.save({ userId: user } as any);
+        const [role, given] = await Promise.allSettled([
+          pause().then(() => agents.update(id, { userId: user, roleId: 7 })),
+          pause().then(() => agents.update(id, { userId: next, roleId: null as any })),
+        ]);
+        expect(given.status).toBe('fulfilled');
+        // Sent after the hand-over, it takes the profile back.
+        if (role.status === 'rejected') expect(role.reason.getStatus()).toBe(409);
+        const now = await profiles.findOneByOrFail({ id });
+        if (now.userId === next) expect(now.roleId).toBeNull();
+      }
     });
 
     it('clears the profile of the user the enrolment is stored for, not of the one passed in', async () => {

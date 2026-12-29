@@ -29,6 +29,7 @@ import {
 } from '../access/two-factor-session';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
 import { missingUserMessage } from '../config/request-user';
+import type { UserId } from '../config/user-id-column';
 import type { TwoFactor } from '../entities/two-factor.entity';
 import { ESCALATED_ROUTE_GROUP, EscalatedStaffGuard } from '../guards/escalated-route.guard';
 import { TwoFactorService } from '../services/two-factor.service';
@@ -134,7 +135,7 @@ export class TwoFactorController {
     const userId = this.userId(req);
     await this.limit(req, userId);
     await this.twoFactor.disableOwn(userId, (enrolment) =>
-      this.requireCode(req, body, enrolment, false),
+      this.requireCode(req, userId, body, enrolment, false),
     );
     if (!this.screen(req)) return { enabled: false };
     return back(routeUrl('escalated.admin.two-factor.index'), {
@@ -172,7 +173,7 @@ export class TwoFactorController {
       );
     }
 
-    await this.requireCode(req, body, enrolment);
+    await this.requireCode(req, userId, body, enrolment);
 
     const intended = takeIntendedUrl(req);
     await regenerateSession(req);
@@ -205,6 +206,7 @@ export class TwoFactorController {
    */
   private async requireCode(
     req: any,
+    userId: UserId,
     body: any,
     enrolment: TwoFactor,
     consume = true,
@@ -234,9 +236,8 @@ export class TwoFactorController {
         : this.twoFactor.acceptedStep(enrolment, code) !== null;
     }
     if (!passed) {
-      this.logger.log(
-        `Two-factor code refused for user ${enrolment.userId} from ${req?.ip ?? 'unknown'}`,
-      );
+      // Not the enrolment's user ID: better-sqlite3 rounds a large one.
+      this.logger.log(`Two-factor code refused for user ${userId} from ${req?.ip ?? 'unknown'}`);
       throw new UiValidationException(
         usingRecovery
           ? { recovery_code: 'That recovery code is not valid.' }

@@ -103,7 +103,6 @@ export class AgentService {
 
   async update(id: number, data: Partial<AgentProfile>): Promise<AgentProfile> {
     const { owner, enabled, secret } = await this.legacyTwoFactor(id);
-    // An unchanged user is not written: another request may give the profile away now.
     const { userId: next, ...changes } = withoutTwoFactor(data);
     if (next !== undefined && String(next) !== owner) {
       // What an earlier version kept here for the previous user is moved to their own
@@ -121,7 +120,13 @@ export class AgentService {
       );
       if (given.affected === 0) throw changed();
     } else if (Object.keys(changes).length) {
-      await this.profileRepo.update(id, changes);
+      // Meant for the user that was sent: another request may give the profile away now.
+      const criteria = next === undefined ? { id } : { id, userId: owner };
+      const { affected } = await this.profileRepo.update(criteria, changes);
+      // MySQL can also report 0 when the values were the same already.
+      if (next !== undefined && affected === 0) {
+        if ((await this.legacyTwoFactor(id)).owner !== owner) throw changed();
+      }
     }
     return this.current(id);
   }

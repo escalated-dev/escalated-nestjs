@@ -441,7 +441,7 @@ export class TwoFactorService {
       await this.clearProfile(owned, true);
     } catch (error) {
       this.logger.warn(
-        `Could not clear user ${enrolment.userId}'s earlier two-factor data: ${(error as Error).message}`,
+        `Could not clear the earlier data of two-factor enrolment ${enrolment.id}: ${(error as Error).message}`,
       );
     }
   }

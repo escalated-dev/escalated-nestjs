@@ -4,6 +4,7 @@ process.env.ESCALATED_USER_KEY_TYPE = 'bigint';
 import { Secret, TOTP } from 'otpauth';
 import { DataSource, Repository } from 'typeorm';
 import { AgentProfile, TwoFactor } from '../../src/entities';
+import { TwoFactorController } from '../../src/controllers/two-factor.controller';
 import { AgentService } from '../../src/services/agent.service';
 import { TwoFactorService } from '../../src/services/two-factor.service';
 import { bootEscalatedModule } from './boot-escalated-module';
@@ -21,6 +22,7 @@ describe('two-factor for user IDs above 2^53', () => {
   let source: DataSource;
   let service: TwoFactorService;
   let agents: AgentService;
+  let controller: TwoFactorController;
   let profiles: Repository<AgentProfile>;
 
   beforeEach(async () => {
@@ -36,6 +38,7 @@ describe('two-factor for user IDs above 2^53', () => {
     await source.synchronize();
     service = nest.get(TwoFactorService);
     agents = nest.get(AgentService);
+    controller = nest.get(TwoFactorController);
     profiles = source.getRepository(AgentProfile);
   });
   afterEach(() => source.destroy());
@@ -108,6 +111,23 @@ describe('two-factor for user IDs above 2^53', () => {
       await cleared();
     }
     await neighbour.untouched();
+  });
+
+  it('names the right user in the log', async () => {
+    const { recovery } = await enrol(USER);
+    const log = jest.spyOn((controller as any).logger, 'log');
+    const request = { user: { id: USER }, session: {}, headers: { accept: 'application/json' } };
+    const body = { code: '000000x' };
+    await expect(controller.verify(body, request)).rejects.toThrow();
+    await expect(controller.disable(body, request)).rejects.toThrow();
+    const refused = `Two-factor code refused for user ${USER} from unknown`;
+    expect(log.mock.calls).toEqual([[refused], [refused]]);
+
+    const enrolment = (await service.confirmedFor(USER))!;
+    jest.spyOn(service as any, 'clearProfile').mockRejectedValue(new Error('connection lost'));
+    const warn = jest.spyOn((service as any).logger, 'warn').mockImplementation();
+    expect(await service.useRecoveryCode(enrolment, recovery[0])).toBe(true);
+    expect(warn.mock.calls[0][0]).toContain(`enrolment ${enrolment.id}: connection lost`);
   });
 
   it('gives a profile to another user, and tells neighbouring IDs apart', async () => {
