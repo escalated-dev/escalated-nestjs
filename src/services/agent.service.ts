@@ -6,7 +6,7 @@ import { AgentCapacity } from '../entities/agent-capacity.entity';
 import { Skill } from '../entities/skill.entity';
 import { AgentSkill } from '../entities/agent-skill.entity';
 import { Ticket } from '../entities/ticket.entity';
-import { comparableUserId, UserId } from '../config/user-id-column';
+import { comparableUserId, isStoredUserId, UserId } from '../config/user-id-column';
 import { exactly, isUniqueViolation, TwoFactorService } from './two-factor.service';
 
 export interface AgentSkillAssignment {
@@ -104,7 +104,7 @@ export class AgentService {
   async update(id: number, data: Partial<AgentProfile>): Promise<AgentProfile> {
     const { owner, enabled, secret } = await this.legacyTwoFactor(id);
     const { userId: next, ...changes } = withoutTwoFactor(data);
-    if (next !== undefined && String(next) !== owner) {
+    if (next !== undefined && !isStoredUserId(next, owner)) {
       // What an earlier version kept here for the previous user is moved to their own
       // enrolment first, and is never handed to the next one.
       if (enabled && secret && !(await this.twoFactor?.confirmedFor(owner))) throw changed();
@@ -132,10 +132,10 @@ export class AgentService {
   }
 
   private async hasProfile(user: UserId | undefined): Promise<boolean> {
-    const profile = await this.onPrimary((manager) => {
-      const userId = comparableUserId(user, manager.connection.options.type);
-      return manager.findOne(AgentProfile, { where: exactly({ userId }), cache: false });
-    });
+    const userId = comparableUserId(user);
+    const profile = await this.onPrimary((manager) =>
+      manager.findOne(AgentProfile, { where: exactly({ userId }), cache: false }),
+    );
     return !!profile;
   }
 

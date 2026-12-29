@@ -231,7 +231,7 @@ export class TwoFactorService {
    */
   async confirmedFor(user: UserId | null | undefined): Promise<TwoFactor | null> {
     if (user === null || user === undefined || user === '') return null;
-    const userId = this.comparable(user);
+    const userId = comparableUserId(user);
     let failure: unknown;
     for (let attempt = 0; ; attempt += 1) {
       // The profile first: a move stores the enrolment before it clears the profile, so an
@@ -262,7 +262,7 @@ export class TwoFactorService {
   }
 
   async pendingFor(userId: UserId): Promise<TwoFactor | null> {
-    return this.stored(TwoFactor, { userId: this.comparable(userId), confirmedAt: IsNull() });
+    return this.stored(TwoFactor, { userId: comparableUserId(userId), confirmedAt: IsNull() });
   }
 
   /**
@@ -270,7 +270,7 @@ export class TwoFactorService {
    * confirmed one exists (disable it first).
    */
   async setup(user: UserId, label: string): Promise<{ qr_uri: string; recovery_codes: string[] }> {
-    const userId = this.comparable(user);
+    const userId = comparableUserId(user);
     // Read before anything else, and the only one replaced: a newer one may already be shown.
     const older = await this.stored(TwoFactor, { userId });
     if (await this.confirmedFor(userId)) {
@@ -337,7 +337,7 @@ export class TwoFactorService {
     user: UserId,
     verify: (enrolment: TwoFactor) => void | Promise<void>,
   ): Promise<void> {
-    const userId = this.comparable(user);
+    const userId = comparableUserId(user);
     // Moves an enrolment still on the agent profile here, so it needs a code too.
     const first = (await this.confirmedFor(userId)) ?? (await this.stored(TwoFactor, { userId }));
     if (!first) return this.clearProfile(userId, false);
@@ -383,13 +383,9 @@ export class TwoFactorService {
     }
   }
 
-  private comparable(userId: UserId): UserId {
-    return comparableUserId(userId, this.enrolments.manager.connection.options.type);
-  }
-
   /** Removes a user's enrolment without a code (a reset for a lost device). */
   async disable(user: UserId): Promise<void> {
-    const userId = this.comparable(user);
+    const userId = comparableUserId(user);
     // First, so that it cannot be moved again: see `storeWhileEnabled`.
     await this.clearProfile(userId, true);
     // By its ID, as `disableOwn`: in opposite orders the two could deadlock on MySQL.

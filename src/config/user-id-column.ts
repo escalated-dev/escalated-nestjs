@@ -83,15 +83,23 @@ export type UserId = number | string;
 /**
  * A host user id as a query should compare it with a {@link userIdColumn}: a
  * string unless the column is an `int`. MySQL compares a varchar with a number
- * numerically, so 42 would also match '042'. better-sqlite3 is the exception: it
- * stores the number 42 in a varchar as '42.0', which only a number finds again.
+ * numerically, so 42 would also match '042'.
  */
-export function comparableUserId<T extends UserId | null | undefined>(
-  userId: T,
-  databaseType: string,
-): T | string {
-  const type = userKeyType();
-  if (userId === null || userId === undefined || type === 'int') return userId;
-  if (type !== 'bigint' && databaseType === 'better-sqlite3') return userId;
+export function comparableUserId<T extends UserId | null | undefined>(userId: T): T | string {
+  if (userId === null || userId === undefined || userKeyType() === 'int') return userId;
   return String(userId);
+}
+
+/**
+ * Whether a host user id is the one stored in a {@link userIdColumn}, given as the
+ * text the database returned: for number keys '042' is 42, compared without rounding
+ * a bigint. String and uuid keys are stored as they were sent, so any difference counts.
+ */
+export function isStoredUserId(userId: UserId, stored: string): boolean {
+  const sent = String(userId);
+  const whole = /^\s*[+-]?\d+\s*$/;
+  if (['int', 'bigint'].includes(userKeyType()) && whole.test(sent) && whole.test(stored)) {
+    return BigInt(sent) === BigInt(stored);
+  }
+  return sent === stored;
 }

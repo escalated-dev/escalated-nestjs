@@ -406,6 +406,12 @@ change — the default (`int`) produces exactly the same schema as before.
 or a stringified integer id. All Escalated APIs accept a host user id as either
 a `number` or a `string` (`UserId`).
 
+With MySQL's default collation, IDs that differ only in case or accents
+(`Alice` and `alice`) share one agent profile, role and two-factor enrolment.
+Some other collations, such as `utf8mb4_general_ci`, also ignore trailing
+spaces. If your user table tells such IDs apart, give Escalated's user ID
+columns a binary collation such as `utf8mb4_0900_bin`.
+
 ### 3. Database migration
 
 With `synchronize: true`, TypeORM auto-creates tables. For production, generate migrations:

@@ -133,6 +133,7 @@ describe('two-factor for user IDs above 2^53', () => {
   it('gives a profile to another user, and tells neighbouring IDs apart', async () => {
     const { id, secret, untouched } = await legacy(USER);
     await agents.update(id, { userId: USER, displayName: 'Same user' });
+    await agents.update(id, { userId: `0${USER}`, displayName: 'Same user' });
     await untouched();
 
     await agents.update(id, { userId: NEIGHBOUR });

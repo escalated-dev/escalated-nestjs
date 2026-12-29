@@ -99,6 +99,8 @@ describe.each(databases)('two-factor for string user IDs on %s', (_name, databas
     const other = await legacy('042');
     const mine = await legacy(42);
     const before = await profiles.findOneByOrFail({ id: other.id });
+    await agents.update(mine.id, { userId: 42, displayName: 'Same user' });
+    expect((await profiles.findOneByOrFail({ id: mine.id })).twoFactorSecret).toBe(mine.secret);
     await agents.update(mine.id, { userId: 7 });
     expect(await service.confirmedFor(7)).toBeNull();
     const kept = (await service.confirmedFor(42))!;
