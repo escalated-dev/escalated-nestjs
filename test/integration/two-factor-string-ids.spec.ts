@@ -188,6 +188,34 @@ describe.each(databases)('two-factor for string user IDs on %s', (_name, databas
     }
   });
 
+  it('hands a profile over with the role that was read, not one given meanwhile', async () => {
+    await seedRolesAndPermissions(source.manager);
+    const roles = source.getRepository(Role);
+    const { id: admin } = await roles.findOneByOrFail({ slug: 'admin' });
+    const { id } = await profiles.save({ userId: 'user-0' } as any);
+    const update = profiles.update.bind(profiles);
+    jest.spyOn(profiles, 'update').mockImplementationOnce(async (...args) => {
+      await update(id, { roleId: admin });
+      return update(...args);
+    });
+    await expect(agents.update(id, { userId: 'user-1' })).rejects.toMatchObject({ status: 409 });
+    expect(await profiles.findOneByOrFail({ id })).toMatchObject({
+      userId: 'user-0',
+      roleId: admin,
+    });
+    // Asked again, now that the role is known; and a role that is sent always counts.
+    await agents.update(id, { userId: 'user-1' });
+    expect(await profiles.findOneByOrFail({ id })).toMatchObject({
+      userId: 'user-1',
+      roleId: admin,
+    });
+    await agents.update(id, { userId: 'user-2', roleId: null as any });
+    expect(await profiles.findOneByOrFail({ id })).toMatchObject({
+      userId: 'user-2',
+      roleId: null,
+    });
+  });
+
   it('gives no role to the next user of a profile', async () => {
     await seedRolesAndPermissions(source.manager);
     const { id: roleId } = await source.getRepository(Role).findOneByOrFail({ slug: 'admin' });

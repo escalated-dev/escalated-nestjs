@@ -1,6 +1,6 @@
 import { ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Repository, In } from 'typeorm';
+import { EntityManager, Repository, In, IsNull } from 'typeorm';
 import { AgentProfile } from '../entities/agent-profile.entity';
 import { AgentCapacity } from '../entities/agent-capacity.entity';
 import { Skill } from '../entities/skill.entity';
@@ -102,14 +102,16 @@ export class AgentService {
   }
 
   async update(id: number, data: Partial<AgentProfile>): Promise<AgentProfile> {
-    const { owner, enabled, secret } = await this.legacyTwoFactor(id);
+    const { owner, roleId, enabled, secret } = await this.legacyTwoFactor(id);
     const { userId: next, ...changes } = withoutTwoFactor(data);
     if (next !== undefined && !isStoredUserId(next, owner)) {
       // What an earlier version kept here for the previous user is moved to their own
       // enrolment first, and is never handed to the next one.
       if (enabled && secret && !(await this.twoFactor?.confirmedFor(owner))) throw changed();
+      // The role goes along unless one is sent, but not one given since it was read.
+      const role = changes.roleId === undefined ? { roleId: roleId ?? IsNull() } : {};
       const given = await this.profileRepo.update(
-        { id, userId: owner },
+        { id, userId: owner, ...role },
         {
           ...changes,
           userId: next,
@@ -158,12 +160,13 @@ export class AgentService {
    */
   private async legacyTwoFactor(
     id: number,
-  ): Promise<{ owner: string; enabled: unknown; secret: string | null }> {
+  ): Promise<{ owner: string; roleId: number | null; enabled: unknown; secret: string | null }> {
     const row = await this.onPrimary((manager) => {
       const text = /mysql|mariadb/.test(manager.connection.options.type) ? 'CHAR' : 'VARCHAR(255)';
       return manager
         .createQueryBuilder(AgentProfile, 'profile')
         .select(`CAST(profile.userId AS ${text})`, 'owner')
+        .addSelect('profile.roleId', 'roleId')
         .addSelect('profile.twoFactorEnabled', 'enabled')
         .addSelect('profile.twoFactorSecret', 'secret')
         .where('profile.id = :id', exactly({ id }))
