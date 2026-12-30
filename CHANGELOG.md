@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - The chat widget keeps only known-safe HTML elements and attributes in replies and knowledge base articles. The bundle is built from `@escalated-dev/escalated` 0.12.16.
+- Require `markdown-it` 15.2.2, which fixes slow parsing of crafted Markdown with nested images, brackets, or link and image labels.
 
 ### Fixed
 
