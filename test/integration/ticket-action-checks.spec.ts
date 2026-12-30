@@ -205,6 +205,46 @@ describe('checks on ticket actions', () => {
     expect(saved.status).toBe('ended');
   });
 
+  it('does not bring back a chat assignment that was rolled back', async () => {
+    const chats = source.getRepository(ChatSession);
+    const service = app.get(ChatSessionService);
+    const { id } = await chats.save({
+      ticketId: (await ticket()).id,
+      status: 'active',
+      agentId: COLLEAGUE,
+      lastActivityAt: new Date(),
+    } as Partial<ChatSession>);
+    for (const act of [() => service.sendMessage(id, 'Hi'), () => service.end(id)]) {
+      await duringRollback<unknown>(act, (manager) =>
+        manager.update(ChatSession, id, { agentId: LIMITED }),
+      );
+      expect((await chats.findOneByOrFail({ id })).agentId).toBe(COLLEAGUE);
+    }
+    expect((await chats.findOneByOrFail({ id })).status).toBe('ended');
+  });
+
+  it('creates tickets and replies only together with their activity', async () => {
+    const target = await ticket();
+    const [tickets, replies] = [source.getRepository(Ticket), source.getRepository(Reply)];
+    const before = await tickets.count();
+    await source.query(
+      `CREATE TRIGGER no_activity BEFORE INSERT ON escalated_ticket_activities
+       BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
+    );
+    const dto = { subject: 'Half', description: 'x' } as any;
+    try {
+      await expect(app.get(TicketService).create(dto, CUSTOMER)).rejects.toThrow('disk full');
+      await expect(
+        app.get(ReplyService).create(target.id, { body: 'Hi' }, COLLEAGUE),
+      ).rejects.toThrow('disk full');
+    } finally {
+      await source.query('DROP TRIGGER no_activity');
+    }
+    expect(await tickets.count()).toBe(before);
+    expect(await replies.countBy({ ticketId: target.id })).toBe(0);
+    expect((await fresh(target.id)).firstRespondedAt).toBeNull();
+  });
+
   it('changes a ticket only together with its activity', async () => {
     const target = await ticket();
     await source.query(

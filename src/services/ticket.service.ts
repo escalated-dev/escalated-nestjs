@@ -21,6 +21,7 @@ import { SlaService } from './sla.service';
 import { comparableUserId, type UserId } from '../config/user-id-column';
 import { accessFeatureEnabled } from '../access/access-features';
 import { Ticket } from '../entities/ticket.entity';
+import type { InboundRouteResult } from './email/inbound-router.service';
 import { saveInboundWrite } from './email/inbound-write';
 import { inTransaction } from './transaction';
 import { TicketStatus } from '../entities/ticket-status.entity';
@@ -253,25 +254,28 @@ export class TicketService {
       ticket.accountType = account.type;
       ticket.accountId = account.id;
     }
-    const saved = await saveInboundWrite(this.ticketRepo, ticket, (record) => ({
+    if (dto.tagIds?.length) ticket.tags = await this.tagRepo.findBy({ id: In(dto.tagIds) });
+    const receipt = (record: Ticket): InboundRouteResult => ({
       outcome: 'ticket_created',
       createdTicketId: record.id,
-    }));
+    });
+    const saved = await saveInboundWrite(
+      this.ticketRepo,
+      ticket,
+      receipt,
+      async (manager, { id }) => {
+        await this.writeCustomFields(id, dto, customValues, manager);
+        await manager.withRepository(this.activityRepo).save({
+          ticketId: id,
+          userId: requesterId,
+          action: 'created',
+          description: 'Ticket created',
+        });
+      },
+    );
     for (const subject of context?.subjects ?? [])
       await this.subjects?.attach(saved, subject.subjectType, subject.subjectId, subject.role);
     if (this.access?.options.targetedSlas) await this.sla?.applyToTicket(saved);
-
-    if (dto.tagIds?.length) saved.tags = await this.tagRepo.findBy({ id: In(dto.tagIds) });
-    await inTransaction(this.ticketRepo.manager, async (manager) => {
-      if (dto.tagIds?.length) await manager.withRepository(this.ticketRepo).save(saved);
-      await this.writeCustomFields(saved.id, dto, customValues, manager);
-      await manager.withRepository(this.activityRepo).save({
-        ticketId: saved.id,
-        userId: requesterId,
-        action: 'created',
-        description: 'Ticket created',
-      });
-    });
 
     this.eventEmitter.emit(
       ESCALATED_EVENTS.TICKET_CREATED,

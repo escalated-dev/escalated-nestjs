@@ -204,11 +204,14 @@ describe('ChatSessionService', () => {
         status: 'ended',
         endedAt: new Date(),
       };
-      chatSessionRepo.save.mockResolvedValue(endedSession);
+      chatSessionRepo.findOneByOrFail.mockResolvedValue(endedSession);
 
       await service.end(1);
 
-      expect(chatSessionRepo.save).toHaveBeenCalled();
+      expect(chatSessionRepo.update).toHaveBeenCalledWith(1, {
+        status: 'ended',
+        endedAt: expect.any(Date),
+      });
       expect(eventEmitter.emit).toHaveBeenCalledWith(
         ESCALATED_EVENTS.CHAT_ENDED,
         expect.any(Object),

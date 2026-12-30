@@ -7,6 +7,7 @@ import { Attachment } from '../entities/attachment.entity';
 import { AuditLog } from '../entities/audit-log.entity';
 import { ChatSession } from '../entities/chat-session.entity';
 import { CustomFieldValue } from '../entities/custom-field-value.entity';
+import { EscalatedSettings } from '../entities/escalated-settings.entity';
 import { GuestVerification } from '../entities/guest-verification.entity';
 import { InboundEmail } from '../entities/inbound-email.entity';
 import { Reply } from '../entities/reply.entity';
@@ -90,8 +91,11 @@ export class DataRetentionService {
     return this.tickets.manager;
   }
 
-  private async cutoff(key: string, now: Date): Promise<Date | null> {
-    const days = retentionDays(await this.settings.get(key, 'never'));
+  private async cutoff(key: string, now: Date, manager?: EntityManager): Promise<Date | null> {
+    const settings = manager
+      ? new SettingsService(manager.getRepository(EscalatedSettings))
+      : this.settings;
+    const days = retentionDays(await settings.get(key, 'never'));
     return days === null ? null : new Date(now.getTime() - days * 86_400_000);
   }
 
@@ -161,7 +165,9 @@ export class DataRetentionService {
       if (!dryRun && closedTickets > 0) {
         for (;;) {
           const paths = await inTransaction(this.manager, async (manager) => {
-            const ids = await this.expiredTicketIds(manager, ticketCutoff, BATCH);
+            // Read again: the one above may have been part of a change that was undone.
+            const cutoff = await this.cutoff('retention_closed_tickets', now, manager);
+            const ids = cutoff ? await this.expiredTicketIds(manager, cutoff, BATCH) : [];
             return ids.length ? this.deleteTickets(manager, ids) : null;
           });
           if (!paths) break;
@@ -185,14 +191,15 @@ export class DataRetentionService {
     const cutoff = await this.cutoff('retention_attachments', now);
     if (!cutoff) return 0;
     const repo = this.manager.getRepository(Attachment);
-    const where = { createdAt: LessThan(cutoff) };
-    const count = await repo.count({ where });
+    const count = await repo.count({ where: { createdAt: LessThan(cutoff) } });
     while (!dryRun) {
       const rows = await inTransaction(this.manager, async (manager) => {
+        const current = await this.cutoff('retention_attachments', now, manager);
+        if (!current) return [];
         const attachments = manager.getRepository(Attachment);
         const expired = await attachments.find({
           select: { id: true, filePath: true },
-          where,
+          where: { createdAt: LessThan(current) },
           order: { id: 'ASC' },
           take: BATCH,
         });

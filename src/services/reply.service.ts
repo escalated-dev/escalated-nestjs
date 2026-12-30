@@ -4,7 +4,7 @@ import { Not, Repository } from 'typeorm';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Reply } from '../entities/reply.entity';
 import { saveInboundWrite } from './email/inbound-write';
-import { inTransaction } from './transaction';
+import type { InboundRouteResult } from './email/inbound-router.service';
 import { Ticket } from '../entities/ticket.entity';
 import { ChatSession } from '../entities/chat-session.entity';
 import { TicketActivity } from '../entities/ticket-activity.entity';
@@ -89,33 +89,37 @@ export class ReplyService {
       metadata: options.metadata ?? null,
     });
 
-    const saved = await saveInboundWrite(this.replyRepo, reply, (record) => ({
+    const receipt = (record: Reply): InboundRouteResult => ({
       outcome: 'reply_added',
       matchedTicketId: ticketId,
       createdReplyId: record.id,
-    }));
-
-    await inTransaction(this.replyRepo.manager, async (manager) => {
-      const tickets = manager.withRepository(this.ticketRepo);
-      // A customer-side public reply or chat message is unread activity for
-      // agents (ADR 2026-11-05-agent-panel-data); agents' own work is not.
-      if (isCustomerSideReply(saved, ticket)) {
-        await tickets.update(ticketId, { lastCustomerActivityAt: new Date() });
-      }
-
-      // Track first response for SLA
-      if (!ticket.firstRespondedAt && !internal && ticket.requesterId !== userId) {
-        await tickets.update(ticketId, { firstRespondedAt: new Date() });
-      }
-
-      // Activity log
-      await manager.withRepository(this.activityRepo).save({
-        ticketId,
-        userId,
-        action: internal ? 'internal_note_added' : 'reply_added',
-        description: internal ? 'Internal note added' : 'Reply added',
-      });
     });
+    const saved = await saveInboundWrite(
+      this.replyRepo,
+      reply,
+      receipt,
+      async (manager, record) => {
+        const tickets = manager.withRepository(this.ticketRepo);
+        // A customer-side public reply or chat message is unread activity for
+        // agents (ADR 2026-11-05-agent-panel-data); agents' own work is not.
+        if (isCustomerSideReply(record, ticket)) {
+          await tickets.update(ticketId, { lastCustomerActivityAt: new Date() });
+        }
+
+        // Track first response for SLA
+        if (!ticket.firstRespondedAt && !internal && ticket.requesterId !== userId) {
+          await tickets.update(ticketId, { firstRespondedAt: new Date() });
+        }
+
+        // Activity log
+        await manager.withRepository(this.activityRepo).save({
+          ticketId,
+          userId,
+          action: internal ? 'internal_note_added' : 'reply_added',
+          description: internal ? 'Internal note added' : 'Reply added',
+        });
+      },
+    );
 
     // Attach a resolved author so the broadcast payload carries a display name
     // (the Reply entity only stores the scalar userId). Without this, real-time

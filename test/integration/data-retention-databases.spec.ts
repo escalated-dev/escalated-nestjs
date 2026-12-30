@@ -394,6 +394,37 @@ describe.each(databases)('data retention purge on %s', (_name, options) => {
     expect(await source.getRepository(Attachment).existsBy({ id })).toBe(true);
   });
 
+  it.each(['retention_attachments', 'retention_closed_tickets'])(
+    'does not purge by a %s that is rolled back',
+    async (key) => {
+      const purge = new DataRetentionService(settings, source.getRepository(Ticket));
+      await settings.set('retention_attachments', 'never');
+      await settings.set('retention_closed_tickets', 'never');
+      const owner = await ticket(closed, ago(2 * 365));
+      const attachments = source.getRepository(Attachment);
+      const { id } = await attachments.save({
+        ticketId: owner.id,
+        fileName: 'c.txt',
+        filePath: 'kept.txt',
+        mimeType: 'text/plain',
+        fileSize: 1,
+      } as Partial<Attachment>);
+      await attachments.update(id, { createdAt: ago(2 * 365) });
+      const other = inTransaction(source.manager, async (manager) => {
+        await manager.update(EscalatedSettings, { key }, { value: '1_year' });
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        throw new Error('rolled back');
+      }).catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await purge.purgeExpired({ now });
+      await other;
+      expect(await attachments.existsBy({ id })).toBe(true);
+      expect(await source.getRepository(Ticket).existsBy({ id: owner.id })).toBe(true);
+      await attachments.delete(id);
+      await source.getRepository(Ticket).delete(owner.id);
+    },
+  );
+
   it('deletes attachments, audit logs and expired guest codes past their cutoffs', async () => {
     await settings.set('retention_attachments', '1_year');
     await settings.set('retention_audit_logs', '90_days');

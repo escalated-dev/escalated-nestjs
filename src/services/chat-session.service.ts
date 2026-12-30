@@ -252,12 +252,11 @@ export class ChatSessionService {
       authorId || 0,
     );
 
-    session.lastActivityAt = new Date();
-    await this.save(session);
+    const saved = await this.change(session.id, { lastActivityAt: new Date() });
 
     this.eventEmitter.emit(
       ESCALATED_EVENTS.CHAT_MESSAGE,
-      new ChatMessageEvent(session, reply, authorType),
+      new ChatMessageEvent(saved, reply, authorType),
     );
 
     return reply;
@@ -273,10 +272,7 @@ export class ChatSessionService {
       throw new BadRequestException('Chat session has already ended.');
     }
 
-    session.status = 'ended';
-    session.endedAt = new Date();
-
-    const saved = await this.save(session);
+    const saved = await this.change(session.id, { status: 'ended', endedAt: new Date() });
 
     this.eventEmitter.emit(ESCALATED_EVENTS.CHAT_ENDED, new ChatEndedEvent(saved, causerId));
 
@@ -288,6 +284,15 @@ export class ChatSessionService {
     return inTransaction(this.chatSessionRepo.manager, (manager) =>
       manager.withRepository(this.chatSessionRepo).save(session),
     );
+  }
+
+  /** Writes only `fields`: the rest may have changed since the session was read. */
+  private change(id: number, fields: Partial<ChatSession>): Promise<ChatSession> {
+    return inTransaction(this.chatSessionRepo.manager, async (manager) => {
+      const sessions = manager.withRepository(this.chatSessionRepo);
+      await sessions.update(id, fields);
+      return sessions.findOneByOrFail({ id });
+    });
   }
 
   async findById(id: number): Promise<ChatSession> {
