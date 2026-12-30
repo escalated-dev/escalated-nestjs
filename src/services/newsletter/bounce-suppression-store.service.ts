@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { EscalatedSettings } from '../../entities/escalated-settings.entity';
 
 @Injectable()
@@ -25,8 +25,9 @@ export class BounceSuppressionStoreService {
     return list.includes(email.toLowerCase());
   }
 
-  async filterSendable(emails: string[]): Promise<string[]> {
-    const suppressed = new Set(await this.load());
+  /** With `manager`, read in its transaction. */
+  async filterSendable(emails: string[], manager?: EntityManager): Promise<string[]> {
+    const suppressed = new Set(await this.load(manager?.withRepository(this.settings)));
     return emails.filter((e) => !suppressed.has(e.toLowerCase()));
   }
 
@@ -55,8 +56,8 @@ export class BounceSuppressionStoreService {
     }
   }
 
-  private async load(): Promise<string[]> {
-    const row = await this.settings.findOne({
+  private async load(settings = this.settings): Promise<string[]> {
+    const row = await settings.findOne({
       where: { key: BounceSuppressionStoreService.KEY },
     });
     if (!row?.value) return [];

@@ -134,6 +134,32 @@ describe('websocket gateway authentication and scoping', () => {
     expect(guest.events).toEqual([]);
   });
 
+  it('handles joins and leaves of a connection in the order they came', async () => {
+    const ticket = await newTicket(CUSTOMER);
+    const agent = await open({ userId: AGENT });
+    for (const event of ['join:ticket', 'leave:ticket']) {
+      agent.socket.emit(event, { ticketId: ticket.id });
+    }
+    await settle();
+    const room = () => app.get(EscalatedGateway).server.in(`ticket:${ticket.id}`).fetchSockets();
+    expect(await room()).toHaveLength(0);
+    agent.socket.emit('join:ticket', { ticketId: ticket.id });
+    await settle();
+    expect(await room()).toHaveLength(1);
+  });
+
+  it('identifies each socket once per event', async () => {
+    const ticket = await newTicket(CUSTOMER);
+    await open({ userId: AGENT });
+    await open({ userId: CUSTOMER });
+    await settle();
+    const gateway = app.get(EscalatedGateway) as any;
+    const identified = jest.spyOn(gateway, 'socketActor');
+    await gateway.deliverScoped(undefined, 'x', { ticket });
+    expect(identified).toHaveBeenCalledTimes(2);
+    identified.mockRestore();
+  });
+
   it('lets a guest join only the ticket its token belongs to, and hides internal notes', async () => {
     const own = await newTicket(0, 'Guest ticket');
     const other = await newTicket(OTHER_CUSTOMER, 'Someone else');

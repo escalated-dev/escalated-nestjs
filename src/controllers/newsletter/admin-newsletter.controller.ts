@@ -116,19 +116,16 @@ export class AdminNewsletterController {
       }
     }
 
-    // A draft until the planner starts it together with its deliveries.
-    const status = data.status === 'sending' ? 'draft' : data.status;
-    const newsletter = await this.newsletters.save(
-      this.newsletters.create({
-        ...data,
-        status,
-        created_by: userIdFromRequest(req),
-        sent_by: null,
-      }),
-    );
-    if (data.status === 'sending') {
-      await this.planner.plan(newsletter, { status }, data);
-    }
+    // One transaction, so nobody sees it sending without its deliveries.
+    const newsletter = await this.newsletters.manager.transaction(async (manager) => {
+      const saved = await manager
+        .withRepository(this.newsletters)
+        .save(
+          this.newsletters.create({ ...data, created_by: userIdFromRequest(req), sent_by: null }),
+        );
+      if (data.status === 'sending') await this.planner.plan(saved, {}, {}, manager);
+      return saved;
+    });
     return redirect(`/admin/newsletters/${newsletter.id}`);
   }
 

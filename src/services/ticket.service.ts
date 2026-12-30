@@ -613,8 +613,12 @@ export class TicketService {
       activityRepo: Repository<TicketActivity>,
       ticketRepo: Repository<Ticket>,
     ) => {
+      if (Object.keys(updateData).length > 0) {
+        const { affected } = await ticketRepo.update(id, updateData);
+        // Deleted, or moved out of the caller's sight, since it was read.
+        if (affected === 0) throw new NotFoundException(`Ticket #${id} not found`);
+      }
       for (const activity of activities) await activityRepo.save(activity);
-      if (Object.keys(updateData).length > 0) await ticketRepo.update(id, updateData);
     };
     if (alongside) {
       await this.ticketRepo.manager.transaction(async (manager) => {

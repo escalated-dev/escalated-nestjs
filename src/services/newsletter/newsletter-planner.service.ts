@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { FindOptionsWhere, In, Repository } from 'typeorm';
+import { EntityManager, FindOptionsWhere, In, Repository } from 'typeorm';
 import { randomBytes } from 'crypto';
 import { Contact } from '../../entities/contact.entity';
 import { Newsletter, NewsletterDelivery } from '../../entities/newsletter';
@@ -24,14 +24,16 @@ export class NewsletterPlannerService {
    * Starts sending: the status `sending` and the deliveries are written
    * together, so nobody sees one without the other. With `only`, just if the
    * newsletter still matches it; false if it does not. `changes` are saved with
-   * the status, so the recipients belong to exactly what is sent.
+   * the status, so the recipients belong to exactly what is sent. Everything runs on the one
+   * connection of the transaction, which `outer` may already be in.
    */
   async plan(
     newsletter: Newsletter,
     only: FindOptionsWhere<Newsletter> = {},
     changes: Partial<Newsletter> = {},
+    outer: EntityManager = this.newsletters.manager,
   ): Promise<boolean> {
-    return this.newsletters.manager.transaction(async (manager) => {
+    return outer.transaction(async (manager) => {
       const newsletters = manager.withRepository(this.newsletters);
       // First, so nobody changes the newsletter while its recipients are read.
       const { affected } = await newsletters.update(
@@ -39,7 +41,7 @@ export class NewsletterPlannerService {
         { ...changes, status: 'sending' },
       );
       if (affected === 0) return false;
-      const rows = await this.deliveriesFor(newsletter, newsletters);
+      const rows = await this.deliveriesFor(newsletter, manager);
       await newsletters.update(newsletter.id, { summary_total: rows.length });
       for (let i = 0; i < rows.length; i += 500) {
         await manager.withRepository(this.deliveries).insert(rows.slice(i, i + 500));
@@ -50,25 +52,26 @@ export class NewsletterPlannerService {
 
   private async deliveriesFor(
     newsletter: Newsletter,
-    newsletters: Repository<Newsletter>,
+    manager: EntityManager,
   ): Promise<Partial<NewsletterDelivery>[]> {
-    const list = await newsletters
+    const list = await manager
+      .withRepository(this.newsletters)
       .createQueryBuilder('n')
       .leftJoinAndSelect('n.targetList', 'list')
       .where('n.id = :id', { id: newsletter.id })
       .getOne();
     if (!list?.targetList) return [];
 
-    const contactIds = await this.segments.resolveSendable(list.targetList);
+    const contactIds = await this.segments.resolveSendable(list.targetList, manager);
     if (contactIds.length === 0) return [];
 
-    const contacts = await this.contacts.find({
+    const contacts = await manager.withRepository(this.contacts).find({
       where: { id: In(contactIds) },
       select: { id: true, email: true },
     });
     const emails = contacts.map((c) => c.email);
     const sendable = new Set(
-      (await this.bounces.filterSendable(emails)).map((e) => e.toLowerCase()),
+      (await this.bounces.filterSendable(emails, manager)).map((e) => e.toLowerCase()),
     );
 
     const rows: Partial<NewsletterDelivery>[] = [];

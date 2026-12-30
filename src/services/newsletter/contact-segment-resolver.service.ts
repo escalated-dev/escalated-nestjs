@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, SelectQueryBuilder } from 'typeorm';
+import { EntityManager, Repository, SelectQueryBuilder } from 'typeorm';
 import { Contact } from '../../entities/contact.entity';
 import { NewsletterList, NewsletterListMember } from '../../entities/newsletter';
 
@@ -31,14 +31,17 @@ export class ContactSegmentResolverService {
   }
 
   /** Sendable contact IDs (opt-out filtered). Caller still has to filter
-   *  hard-bounced emails via BounceSuppressionStore. */
-  async resolveSendable(list: NewsletterList): Promise<number[]> {
+   *  hard-bounced emails via BounceSuppressionStore. With `manager`, read in
+   *  its transaction. */
+  async resolveSendable(list: NewsletterList, manager?: EntityManager): Promise<number[]> {
+    const contacts = manager?.withRepository(this.contacts) ?? this.contacts;
+    const members = manager?.withRepository(this.members) ?? this.members;
     if (list.kind === 'static') {
       const memberIds = (
-        await this.members.find({ where: { list_id: list.id }, select: { contact_id: true } })
+        await members.find({ where: { list_id: list.id }, select: { contact_id: true } })
       ).map((r) => r.contact_id);
       if (memberIds.length === 0) return [];
-      const rows = await this.contacts
+      const rows = await contacts
         .createQueryBuilder('contact')
         .where('contact.id IN (:...ids)', { ids: memberIds })
         .andWhere('contact.marketing_opt_out_at IS NULL')
@@ -46,7 +49,7 @@ export class ContactSegmentResolverService {
         .getRawMany<{ id: number }>();
       return rows.map((r) => r.id);
     }
-    const qb = this.applyFilter(list.filter_json ?? { rules: [] });
+    const qb = this.applyFilter(list.filter_json ?? { rules: [] }, contacts);
     qb.andWhere('contact.marketing_opt_out_at IS NULL');
     const rows = await qb.select('contact.id', 'id').getRawMany<{ id: number }>();
     return rows.map((r) => r.id);
@@ -58,8 +61,8 @@ export class ContactSegmentResolverService {
     return qb.getCount();
   }
 
-  private applyFilter(filter: FilterShape): SelectQueryBuilder<Contact> {
-    const qb = this.contacts.createQueryBuilder('contact');
+  private applyFilter(filter: FilterShape, contacts = this.contacts): SelectQueryBuilder<Contact> {
+    const qb = contacts.createQueryBuilder('contact');
     let paramIndex = 0;
     for (const rule of filter.rules ?? []) {
       const field = rule.field;

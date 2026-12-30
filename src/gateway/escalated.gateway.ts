@@ -100,6 +100,24 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     return (await this.connecting.get(client)) ?? true;
   }
 
+  /** The last join or leave of each connection. */
+  private readonly turns = new WeakMap<object, Promise<void>>();
+
+  /**
+   * Runs a connection's joins and leaves one after another, in the order they
+   * came, so a leave is never overtaken by a join that is still being checked.
+   */
+  private inOrder(client: Socket, work: () => void | Promise<void>): Promise<void> {
+    const turn = (this.turns.get(client) ?? Promise.resolve()).then(async () => {
+      if (await this.ready(client)) await work();
+    });
+    this.turns.set(
+      client,
+      turn.catch(() => undefined),
+    );
+    return turn;
+  }
+
   private async connect(client: Socket): Promise<boolean> {
     try {
       const userId = await this.identify(client);
@@ -135,10 +153,11 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { ticketId: number },
   ): Promise<void> {
-    if (!(await this.ready(client))) return;
-    if (!(await this.socketCanSee(client, data?.ticketId))) return;
-    client.join(`ticket:${data.ticketId}`);
-    this.logger.log(`Client ${client.id} joined ticket:${data.ticketId}`);
+    await this.inOrder(client, async () => {
+      if (!(await this.socketCanSee(client, data?.ticketId))) return;
+      client.join(`ticket:${data.ticketId}`);
+      this.logger.log(`Client ${client.id} joined ticket:${data.ticketId}`);
+    });
   }
 
   @SubscribeMessage('leave:ticket')
@@ -146,9 +165,9 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { ticketId: number },
   ): Promise<void> {
-    // After a join sent before it, which waits for the connection too.
-    if (!(await this.ready(client))) return;
-    client.leave(`ticket:${data.ticketId}`);
+    await this.inOrder(client, () => {
+      client.leave(`ticket:${data.ticketId}`);
+    });
   }
 
   @SubscribeMessage('join:agent')
@@ -156,11 +175,12 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { agentId: UserId },
   ): Promise<void> {
-    if (!(await this.ready(client))) return;
-    const actor = await this.socketActor(client);
-    if (!actor || (!actor.isAgent && !actor.isAdmin)) return;
-    if (data?.agentId == null || String(actor.id) !== String(data.agentId)) return;
-    client.join(`agent:${data.agentId}`);
+    await this.inOrder(client, async () => {
+      const actor = await this.socketActor(client);
+      if (!actor || (!actor.isAgent && !actor.isAdmin)) return;
+      if (data?.agentId == null || String(actor.id) !== String(data.agentId)) return;
+      client.join(`agent:${data.agentId}`);
+    });
   }
 
   /** A plugin channel (`ctx.broadcast.toChannel`); open to any connection, as Laravel's are. */
@@ -170,8 +190,9 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     @MessageBody() data: { channel: string },
   ): Promise<void> {
     if (typeof data?.channel !== 'string' || !data.channel) return;
-    if (!(await this.ready(client))) return;
-    client.join(`plugin.${data.channel}`);
+    await this.inOrder(client, () => {
+      client.join(`plugin.${data.channel}`);
+    });
   }
 
   @SubscribeMessage('leave:plugin')
@@ -180,9 +201,9 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     @MessageBody() data: { channel: string },
   ): Promise<void> {
     if (typeof data?.channel !== 'string' || !data.channel) return;
-    // After a join sent before it, which waits for the connection too.
-    if (!(await this.ready(client))) return;
-    client.leave(`plugin.${data.channel}`);
+    await this.inOrder(client, () => {
+      client.leave(`plugin.${data.channel}`);
+    });
   }
 
   /**
@@ -314,10 +335,11 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { sessionId: number },
   ): Promise<void> {
-    if (!(await this.ready(client))) return;
-    if (!(await this.socketCanSeeChat(client, data?.sessionId))) return;
-    client.join(`chat:${data.sessionId}`);
-    this.logger.log(`Client ${client.id} joined chat:${data.sessionId}`);
+    await this.inOrder(client, async () => {
+      if (!(await this.socketCanSeeChat(client, data?.sessionId))) return;
+      client.join(`chat:${data.sessionId}`);
+      this.logger.log(`Client ${client.id} joined chat:${data.sessionId}`);
+    });
   }
 
   @SubscribeMessage('leave:chat')
@@ -325,16 +347,17 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { sessionId: number },
   ): Promise<void> {
-    // After a join sent before it, which waits for the connection too.
-    if (!(await this.ready(client))) return;
-    client.leave(`chat:${data.sessionId}`);
+    await this.inOrder(client, () => {
+      client.leave(`chat:${data.sessionId}`);
+    });
   }
 
   @SubscribeMessage('join:chat-queue')
   async handleJoinChatQueue(@ConnectedSocket() client: Socket): Promise<void> {
-    if (!(await this.ready(client))) return;
-    if (!(await this.isStaff(client))) return;
-    client.join('chat-queue');
+    await this.inOrder(client, async () => {
+      if (!(await this.isStaff(client))) return;
+      client.join('chat-queue');
+    });
   }
 
   @SubscribeMessage('chat:typing')
@@ -473,11 +496,12 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
   private async socketCanSee(
     client: { data: any },
     ticketOrId: Ticket | number | null | undefined,
+    known?: TicketActor | null,
   ): Promise<boolean> {
     const ticket =
       ticketOrId && typeof ticketOrId === 'object' ? ticketOrId : await this.findTicket(ticketOrId);
     if (!ticket || !this.access) return false;
-    const actor = await this.socketActor(client);
+    const actor = known === undefined ? await this.socketActor(client) : known;
     if (actor) {
       if (actor.isAdmin) return true;
       if (actor.isAgent) return this.access.allows(actor, ticket);
@@ -502,7 +526,11 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     );
   }
 
-  private async socketCanSeeChat(client: { data: any }, sessionId: unknown): Promise<boolean> {
+  private async socketCanSeeChat(
+    client: { data: any },
+    sessionId: unknown,
+    known?: TicketActor | null,
+  ): Promise<boolean> {
     const session = await this.findChat(sessionId);
     if (!session) return false;
     const chatToken = client.data?.escalatedChatToken;
@@ -517,7 +545,7 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
       tokensMatch(createHash('sha256').update(chatToken).digest('hex'), session.visitorTokenHash)
     )
       return true;
-    return this.socketCanSee(client, session.ticketId);
+    return this.socketCanSee(client, session.ticketId, known);
   }
 
   private emitScoped(
@@ -545,12 +573,13 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     const ticket = ticketId ? await this.findTicket(ticketId) : null;
     for (const client of sockets) {
       if (room && !client.rooms.has(room)) continue;
-      const staff = await this.isStaff(client);
+      const actor = await this.socketActor(client);
+      const staff = !!actor && (actor.isAgent || actor.isAdmin);
       if (options.staffOnly && !staff) continue;
       const allowed = ticketId
-        ? await this.socketCanSee(client, ticket)
+        ? await this.socketCanSee(client, ticket, actor)
         : payload.sessionId
-          ? await this.socketCanSeeChat(client, payload.sessionId)
+          ? await this.socketCanSeeChat(client, payload.sessionId, actor)
           : false;
       if (!allowed) continue;
       if (staff || !options.forRequester) {

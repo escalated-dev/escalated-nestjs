@@ -93,12 +93,22 @@ export class MacroService {
 
     await this.authorize(macro, ticket, userId);
 
-    for (const action of macro.actions) {
-      if (!isMove(action)) await this.executeAction(ticket, action, userId);
-    }
-    // The move comes last: it may take the ticket out of the user's sight.
     const move = finalMove(macro);
-    if (move) await this.executeAction(ticket, move, userId);
+    for (const action of macro.actions) {
+      if (isMove(action) || (move && action.type === 'assign')) continue;
+      await this.executeAction(ticket, action, userId);
+    }
+    if (move) {
+      // Last, since it may take the ticket out of the user's sight, and with the
+      // assignment, which was checked for the new department.
+      const assign = macro.actions.filter((action) => action.type === 'assign').pop();
+      const changes = {
+        departmentId: departmentOf(move),
+        ...(assign && { assigneeId: assign.value }),
+      };
+      if (this.tickets) await this.tickets.update(ticket.id, changes, userId);
+      else await this.ticketRepo.update(ticket.id, changes);
+    }
 
     // Increment usage count
     await this.macroRepo.update(macroId, { usageCount: () => 'usageCount + 1' });
@@ -171,14 +181,6 @@ export class MacroService {
       case 'priority':
         await this.ticketRepo.update(ticket.id, { priority: action.value });
         break;
-      case 'department':
-      case 'set_department': {
-        // Through TicketService, which unassigns an agent who may not take it there.
-        const departmentId = departmentOf(action);
-        if (this.tickets) await this.tickets.update(ticket.id, { departmentId }, userId);
-        else await this.ticketRepo.update(ticket.id, { departmentId });
-        break;
-      }
       case 'tags': {
         const raw = Array.isArray(action.value)
           ? action.value

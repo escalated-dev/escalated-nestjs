@@ -342,6 +342,46 @@ describe('configurable ticket access over HTTP', () => {
       }
     });
 
+    it('reports a ticket that left the sight of the caller during the change, and no event', async () => {
+      const updated = jest.fn();
+      app.get(EventEmitter2).on(ESCALATED_EVENTS.TICKET_UPDATED, updated);
+      const tickets = app.get(TicketService);
+      const target = await inOwn();
+      const check = jest.spyOn(tickets, 'canTake').mockImplementationOnce(async () => {
+        await access.withActor(null, () =>
+          source.getRepository(Ticket).update(target.id, { departmentId: hidden.departmentId }),
+        );
+        return true;
+      });
+      await expect(
+        access.withActor({ id: 1, isAgent: true, isAdmin: false }, () =>
+          tickets.update(target.id, { assigneeId: OWN_AGENT } as any, 1),
+        ),
+      ).rejects.toThrow('not found');
+      check.mockRestore();
+      expect(updated).not.toHaveBeenCalled();
+      expect(await source.getRepository(TicketActivity).countBy({ ticketId: target.id })).toBe(0);
+    });
+
+    it('does not leave the assignment of a macro behind when its move is never reached', async () => {
+      const target = await inOwn();
+      const macro = await source.getRepository(Macro).save({
+        name: 'Deleted tag',
+        scope: 'shared',
+        isActive: true,
+        actions: [
+          { type: 'department', value: String(hidden.departmentId) },
+          { type: 'assign', value: OTHER_AGENT },
+          { type: 'tags', value: '9999' },
+        ],
+      } as Partial<Macro>);
+      await expect(app.get(MacroService).execute(macro.id, target.id, ADMIN)).rejects.toThrow();
+      expect(await fresh(target.id)).toMatchObject({
+        assigneeId: null,
+        departmentId: visible.departmentId,
+      });
+    });
+
     it('unassigns an agent who may not take the ticket in its new department', async () => {
       const unassigned = jest.fn();
       app.get(EventEmitter2).on(ESCALATED_EVENTS.TICKET_UNASSIGNED, unassigned);

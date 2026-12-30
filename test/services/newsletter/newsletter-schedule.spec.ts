@@ -75,8 +75,23 @@ describe('starting a newsletter', () => {
     expect(
       app.get(NewsletterDispatcherService, { strict: false }).dispatchBatch,
     ).toHaveBeenCalled();
+    // One sent at once is not left behind either.
+    const controller = app.get(AdminNewsletterController, { strict: false });
+    jest.spyOn(controller as any, 'mailConfigured').mockReturnValue(true);
+    const form = {
+      subject: 'Failed',
+      from_email: 'news@example.com',
+      target_list_id: list.id,
+      status: 'sending',
+    };
+    await expect(controller.store({ user: { id: 1 } }, form)).rejects.toThrow();
+    expect(await source.getRepository(Newsletter).countBy({ subject: 'Failed' })).toBe(0);
     token.mockRestore();
-    await run();
+    // With a pool of one connection, a second one would never come.
+    const connections = jest.spyOn(source, 'createQueryRunner');
+    await app.get(NewsletterPlannerService, { strict: false }).plan(newsletter);
+    expect(connections).toHaveBeenCalledTimes(1);
+    connections.mockRestore();
     expect(await state(newsletter.id)).toEqual({ status: 'sending', deliveries: 2 });
   });
 

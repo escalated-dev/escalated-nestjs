@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Knowledge base feedback counts once per article for each signed-in user, or each client address when the request has no `req.user`, and only on published articles. Votes are remembered in `escalated_sso_message_ids`. Without that table (its migration belongs to SSO) each process remembers the latest 10,000 until it restarts.
 - A chat can be transferred to a department the agent cannot see. The chat and its ticket change together or not at all.
 - A newsletter gets the status `sending` together with its deliveries. It could be marked sent before they existed.
+- A ticket change whose ticket was deleted or moved out of the agent's sight in the meantime answers 404 and sends no events.
 - A scheduled newsletter that is turned back into a draft or rescheduled at the moment it is due is not sent.
 
 ### Upgrading
