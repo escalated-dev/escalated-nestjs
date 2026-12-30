@@ -66,7 +66,8 @@ export class NewsletterRendererService {
     if (!delivery.newsletter || !delivery.contact) return false;
     const html = this.renderUntracked(delivery, this.buildContext());
     return [...html.matchAll(NewsletterRendererService.LINK)].some(
-      ([, , , href]) => href === target,
+      // Earlier mail carried the address as the HTML spells it.
+      ([, , , href]) => href === target || this.decodeEntities(href) === target,
     );
   }
 
@@ -180,6 +181,16 @@ export class NewsletterRendererService {
     return '';
   }
 
+  /** An address out of an HTML attribute. `&amp;` last, so nothing is decoded twice. */
+  private decodeEntities(value: string): string {
+    return value
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&amp;/g, '&');
+  }
+
   private rewriteLinks(
     html: string,
     delivery: NewsletterDelivery,
@@ -197,12 +208,13 @@ export class NewsletterRendererService {
       if (scheme === 'mailto' || scheme === 'tel') return match;
       if (href.startsWith(unsubPrefix) || href.startsWith(viewPrefix)) return match;
       if (!tracked) return match;
-      const encoded = Buffer.from(href, 'utf8')
+      const target = this.decodeEntities(href);
+      const encoded = Buffer.from(target, 'utf8')
         .toString('base64')
         .replace(/\+/g, '-')
         .replace(/\//g, '_')
         .replace(/=+$/, '');
-      const signature = this.clickSignature(delivery.tracking_token, href);
+      const signature = this.clickSignature(delivery.tracking_token, target);
       const url =
         `${ctx.baseUrl}/escalated/n/c/${delivery.tracking_token}?u=${encoded}` +
         (signature ? `&amp;s=${signature}` : '');

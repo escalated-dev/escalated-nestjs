@@ -14,7 +14,7 @@ export class CustomerKnowledgeBaseController {
 
   @Get('categories')
   async listCategories() {
-    return this.kbService.findAllCategories();
+    return this.kbService.findPublicCategories();
   }
 
   @Get('articles')

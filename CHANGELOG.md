@@ -20,12 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Newsletter click links redirect only to addresses the newsletter links to. New links are signed. Links in mail already sent work as long as the newsletter still contains them; others show a short page.
 - Webhooks connect to the address that was checked, without looking the host name up again.
 - Contact names are escaped in ticket and signup mail.
-- Tickets and chats can be assigned only to staff who can see the ticket: by `ticketAccess.resolveUser`, or else an active agent profile. Without either, nothing changes.
+- Tickets and chats cannot be assigned to someone `ticketAccess.resolveUser` does not name as staff, to an inactive agent profile or to staff who cannot see the ticket. Without `resolveUser`, a user with no agent profile is refused only while roles & permissions are on.
 - With roles & permissions on, a macro needs the permission of each of its actions. If one action is not allowed, the macro changes nothing.
+- A macro runs only for someone who can see it in the list: shared, or their own.
+- The customer knowledge base lists only published articles in its categories.
 - Side conversations and ticket links can be changed only through a ticket they belong to.
 
 ### Fixed
 
+- Newsletter click links keep the `&` in an address; it arrived as `&amp;`.
 - Data retention also deletes the files of deleted attachments and, with a closed ticket, the stored copies of its inbound emails. Files are deleted by storages with the new optional `delete(path)`, which `LocalFileAttachmentStorage` has.
 - Of two agents accepting a chat at the same moment, only one gets it.
 - Knowledge base feedback counts once per article for each signed-in user, or each client address when the request has no `req.user`, and only on published articles.

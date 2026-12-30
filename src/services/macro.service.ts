@@ -73,6 +73,13 @@ export class MacroService {
    */
   async execute(macroId: number, ticketId: number, userId: UserId): Promise<Ticket> {
     const macro = await this.findById(macroId);
+    // As in the list: active, and shared or the user's own.
+    if (
+      !macro.isActive ||
+      (macro.scope !== 'shared' && String(macro.createdBy) !== String(userId))
+    ) {
+      throw new NotFoundException(`Macro #${macroId} not found`);
+    }
     const ticket = await this.ticketRepo.findOne({ where: { id: ticketId } });
     if (!ticket) throw new NotFoundException(`Ticket #${ticketId} not found`);
 

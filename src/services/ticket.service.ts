@@ -12,6 +12,7 @@ import {
 } from '../config/ticket-access';
 import { SlaService } from './sla.service';
 import { comparableUserId, type UserId } from '../config/user-id-column';
+import { accessFeatureEnabled } from '../access/access-features';
 import { Ticket } from '../entities/ticket.entity';
 import { saveInboundWrite } from './email/inbound-write';
 import { TicketStatus } from '../entities/ticket-status.entity';
@@ -370,9 +371,10 @@ export class TicketService {
 
   /**
    * Whether the ticket may be assigned to the user: staff, by
-   * `ticketAccess.resolveUser` or else an active agent profile, who can see
-   * the ticket. `actorId`, already admitted as staff, may take it themselves.
-   * An install with neither has nothing to check against.
+   * `ticketAccess.resolveUser` or else their agent profile, who can see the
+   * ticket. `actorId`, already admitted as staff, may take it themselves.
+   * A user without a profile is refused only while roles & permissions are on,
+   * when they hold no permission: hosts need not give every agent a profile.
    */
   async canTake(ticket: Pick<Ticket, 'id'>, agentId: UserId, actorId?: UserId): Promise<boolean> {
     if (this.access?.enabled() && !(await this.access.allowsAgent(agentId, ticket))) return false;
@@ -386,7 +388,7 @@ export class TicketService {
       take: 1,
     });
     if (profile) return profile.isActive !== false;
-    return (await this.agentProfileRepo.find({ take: 1 })).length === 0;
+    return !accessFeatureEnabled(this.access?.options, 'roles_permissions');
   }
 
   async update(id: number, dto: UpdateTicketDto, userId: UserId): Promise<Ticket> {

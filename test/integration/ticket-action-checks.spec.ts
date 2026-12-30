@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import {
   AgentProfile,
   KbArticle,
+  KbCategory,
   Macro,
   Permission,
   Reply,
@@ -110,6 +111,38 @@ describe('checks on ticket actions', () => {
 
     expect((await run({ type: 'reply', value: 'Hello' }))[0]).toBe(201);
     expect((await fresh(target.id)).priority).toBe('urgent');
+  });
+
+  it("does not run another agent's personal or an inactive macro", async () => {
+    const target = await ticket();
+    const macros = source.getRepository(Macro);
+    const actions = [{ type: 'priority', value: 'urgent' }];
+    for (const fields of [
+      { scope: 'personal', createdBy: COLLEAGUE, isActive: true },
+      { scope: 'shared', isActive: false },
+    ]) {
+      const macro = await macros.save({ name: 'Not theirs', actions, ...fields } as Partial<Macro>);
+      expect((await send(`macros/${macro.id}/execute/${target.id}`)).status).toBe(404);
+    }
+    expect((await fresh(target.id)).priority).toBe('low');
+  });
+
+  it('lists only published articles in the customer categories', async () => {
+    const category = await source
+      .getRepository(KbCategory)
+      .save({ name: 'Help', slug: 'help' } as Partial<KbCategory>);
+    for (const status of ['published', 'draft', 'archived']) {
+      await source.getRepository(KbArticle).save({
+        title: status,
+        slug: `cat-${status}`,
+        content: 'x',
+        status,
+        categoryId: category.id,
+      } as Partial<KbArticle>);
+    }
+    const response = await apiFetch(base, '/escalated/customer/kb/categories', { as: 'customer' });
+    const [found] = await response.json();
+    expect(found.articles.map((article: KbArticle) => article.title)).toEqual(['published']);
   });
 
   it('changes side conversations and links only through a ticket they belong to', async () => {

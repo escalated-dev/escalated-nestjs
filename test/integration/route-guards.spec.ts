@@ -46,7 +46,7 @@ function makeStubs() {
       }),
     },
     kb: {
-      findAllCategories: jest.fn(async () => []),
+      findPublicCategories: jest.fn(async () => []),
       searchArticles: jest.fn(async () => []),
     },
   };
@@ -276,7 +276,7 @@ describe('Escalated route guards', () => {
         expect((await running.request('GET', path)).status).toBe(403);
       }
       expect(running.stubs.tickets.findAll).not.toHaveBeenCalled();
-      expect(running.stubs.kb.findAllCategories).not.toHaveBeenCalled();
+      expect(running.stubs.kb.findPublicCategories).not.toHaveBeenCalled();
     });
 
     it('admits a user who passes customerGuard and every extra guard', async () => {

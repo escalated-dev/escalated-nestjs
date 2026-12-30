@@ -132,6 +132,7 @@ describe('NewsletterRendererService', () => {
       });
       const delivery = buildDelivery({ bodyMarkdown: body });
       const { target, signature } = clicked(renderer.render(delivery));
+      expect(target).toBe('https://landing.example/page?a=1&b=2');
       expect(signature).toHaveLength(32);
       delivery.newsletter.body_markdown = 'changed';
       expect(renderer.isTrackedLink(delivery, target, signature)).toBe(true);

@@ -29,6 +29,15 @@ export class KnowledgeBaseService {
     });
   }
 
+  /** The same for readers: only published articles. */
+  async findPublicCategories(): Promise<KbCategory[]> {
+    const categories = await this.findAllCategories();
+    for (const category of categories) {
+      category.articles = category.articles.filter((article) => article.status === 'published');
+    }
+    return categories;
+  }
+
   async findCategoryById(id: number): Promise<KbCategory> {
     const category = await this.categoryRepo.findOne({
       where: { id },
