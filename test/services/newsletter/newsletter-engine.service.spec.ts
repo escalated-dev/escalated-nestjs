@@ -45,7 +45,9 @@ describe('Newsletter engine services', () => {
   describe('NewsletterDispatcherService', () => {
     function buildDispatcher(rows: any[], options: any = {}) {
       const newsletter = { id: 1, status: 'sending', sent_at: null, summary_sent: 0 };
+      const query: any = { select: () => query, where: () => query, getQuery: () => '' };
       const newsletters = {
+        createQueryBuilder: () => query,
         find: jest.fn(async (opts?: any) =>
           opts?.where?.status === 'sending' && newsletter.status === 'sending' ? [newsletter] : [],
         ),
@@ -58,7 +60,7 @@ describe('Newsletter engine services', () => {
       };
       const deliveries = {
         find: jest.fn(async (opts?: any) => {
-          if (Array.isArray(opts?.where) && opts.where.some((w: any) => w.status === 'pending')) {
+          if (opts?.where?.status === 'pending') {
             return rows
               .filter(
                 (row) =>

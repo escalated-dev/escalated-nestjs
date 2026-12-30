@@ -5,7 +5,7 @@ import {
   statusCategory,
 } from '../entities/status-category';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Brackets, In, Repository, SelectQueryBuilder } from 'typeorm';
+import { Brackets, In, Not, Repository, SelectQueryBuilder } from 'typeorm';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
 import { comparableUserId, userIdColumnType, type UserId } from '../config/user-id-column';
 import { TicketAccess } from '../config/ticket-access';
@@ -179,7 +179,7 @@ export class UiDataService {
     const latest = new Map<number, Reply>();
     if (rows.length) {
       const replies = await this.replies.find({
-        where: { ticketId: In(rows.map((t) => t.id)), isInternal: false },
+        where: { ticketId: In(rows.map((t) => t.id)), isInternal: false, type: Not('note') },
         order: { createdAt: 'DESC', id: 'DESC' },
       });
       for (const reply of replies)

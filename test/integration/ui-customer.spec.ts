@@ -101,12 +101,19 @@ describe('customer screens (ui.enabled)', () => {
       await source
         .getRepository(Reply)
         .save({ ticketId: ticket.id, userId: AGENT, body: 'Answer', type: 'reply' });
+      // A later note without the internal flag, as earlier versions stored it.
+      const answered = new Date('2020-01-01T00:00:00Z');
+      await source.getRepository(Reply).update({ ticketId: ticket.id }, { createdAt: answered });
+      await source
+        .getRepository(Reply)
+        .save({ ticketId: ticket.id, userId: AGENT, body: 'Hidden', type: 'note' });
 
       const screen = await page(base, '/escalated/customer/tickets?search=Fields', asCustomer);
       const [row] = screen.props.tickets.data;
       expect(row).toMatchObject({
         reference: ticket.referenceNumber,
         last_reply_author: 'Support',
+        last_reply_at: answered.toISOString(),
       });
       for (const key of ['assigned_to', 'latest_reply', 'snoozed_until', 'description'])
         expect(row).not.toHaveProperty(key);
@@ -116,7 +123,11 @@ describe('customer screens (ui.enabled)', () => {
         await apiFetch(base, '/escalated/customer/tickets', asCustomer)
       ).json();
       const listed = data.find((t: any) => t.id === ticket.id);
-      expect(listed).toMatchObject({ subject: 'Fields', last_reply_author: 'Support' });
+      expect(listed).toMatchObject({
+        subject: 'Fields',
+        last_reply_author: 'Support',
+        last_reply_at: answered.toISOString(),
+      });
       for (const key of ['assigneeId', 'metadata', 'slaPolicyId', 'guestAccessToken', 'contactId'])
         expect(listed).not.toHaveProperty(key);
     });

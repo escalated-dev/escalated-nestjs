@@ -318,6 +318,53 @@ describe('configurable ticket access over HTTP', () => {
       }
     });
 
+    it('reads the chat again when it was transferred by someone else during the check', async () => {
+      const tickets = app.get(TicketService);
+      const target = await inOwn();
+      const chats = source.getRepository(ChatSession);
+      const session = await chats.save({
+        ticketId: target.id,
+        departmentId: visible.departmentId,
+        status: 'active',
+        lastActivityAt: new Date(),
+      } as Partial<ChatSession>);
+      const both = { departmentId: hidden.departmentId };
+      const checks = jest.spyOn(tickets as any, 'checkCustomFields');
+      checks.mockImplementationOnce(async () => {
+        await chats.update(session.id, both);
+        await source.getRepository(Ticket).update(target.id, both);
+        return null;
+      });
+      try {
+        const moved = await app
+          .get(ChatSessionService)
+          .transfer(session.id, { toAgentId: ADMIN }, ADMIN);
+        expect(moved).toMatchObject({ ...both, agentId: ADMIN });
+        expect(await chats.findOneByOrFail({ id: session.id })).toMatchObject(both);
+        expect(await fresh(target.id)).toMatchObject({ ...both, assigneeId: ADMIN });
+      } finally {
+        checks.mockRestore();
+        await chats.delete(session.id);
+      }
+    });
+
+    it('writes the ticket row also when only its tags are set', async () => {
+      const target = await inOwn();
+      const rows = source.getRepository(Ticket);
+      await rows.update(target.id, { updatedAt: new Date('2020-01-01T00:00:00Z') });
+      await app.get(TicketService).update(target.id, { tagIds: [] } as any, ADMIN);
+      expect((await fresh(target.id)).updatedAt.getFullYear()).toBeGreaterThan(2020);
+    });
+
+    it('changes two tickets at the same moment', async () => {
+      const targets = [await inOwn(), await inOwn()];
+      const tickets = app.get(TicketService);
+      await Promise.all(
+        targets.map(({ id }) => tickets.update(id, { subject: `New ${id}` } as any, ADMIN)),
+      );
+      for (const { id } of targets) expect((await fresh(id)).subject).toBe(`New ${id}`);
+    });
+
     it('refuses a chat transfer that names the present assignee, if they may not have it there', async () => {
       const target = await inOwn();
       await source.getRepository(Ticket).update(target.id, { assigneeId: OWN_AGENT });

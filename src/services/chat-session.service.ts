@@ -171,7 +171,7 @@ export class ChatSessionService {
     target: { toAgentId?: UserId | null; toDepartmentId?: number | null },
     causerId: UserId,
   ): Promise<ChatSession> {
-    const session = await this.findById(sessionId);
+    let session = await this.findById(sessionId);
     const toAgentId =
       target.toAgentId === undefined || target.toAgentId === null || target.toAgentId === ''
         ? null
@@ -195,27 +195,28 @@ export class ChatSessionService {
     )
       throw new BadRequestException('Agent cannot access this ticket');
 
-    const fromAgentId = session.agentId ?? null;
-    const ticketChanges: Record<string, any> = {};
-    if (toDepartmentId !== null) {
-      ticketChanges.departmentId = toDepartmentId;
-      session.departmentId = toDepartmentId;
-    }
-    if (toAgentId !== null) {
-      ticketChanges.assigneeId = toAgentId;
-      session.agentId = toAgentId;
-      session.status = 'active';
-      session.acceptedAt = new Date();
-    } else {
-      ticketChanges.assigneeId = null;
-      session.agentId = null;
-      session.status = 'waiting';
-    }
-    session.lastActivityAt = new Date();
+    let fromAgentId: UserId | null = null;
+    const ticketChanges: Record<string, any> = { assigneeId: toAgentId };
+    if (toDepartmentId !== null) ticketChanges.departmentId = toDepartmentId;
 
     // The chat first: once the ticket has moved, the caller may see neither.
-    await this.ticketService.update(session.ticketId, ticketChanges as any, causerId, (manager) =>
-      manager.save(ChatSession, session),
+    // Read again each time this runs, as someone else may have transferred it.
+    await this.ticketService.update(
+      session.ticketId,
+      ticketChanges as any,
+      causerId,
+      async (manager) => {
+        const current = await manager.findOneBy(ChatSession, { id: sessionId });
+        if (!current) throw new NotFoundException(`Chat session not found: ${sessionId}`);
+        if (current.status === 'ended') throw new BadRequestException('Chat session has ended.');
+        fromAgentId = current.agentId ?? null;
+        if (toDepartmentId !== null) current.departmentId = toDepartmentId;
+        current.agentId = toAgentId;
+        current.status = toAgentId === null ? 'waiting' : 'active';
+        if (toAgentId !== null) current.acceptedAt = new Date();
+        current.lastActivityAt = new Date();
+        session = await manager.save(current);
+      },
     );
 
     this.eventEmitter.emit(

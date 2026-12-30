@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, IsNull, LessThan, LessThanOrEqual, Not, Repository } from 'typeorm';
+import { inTransaction } from './transaction';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
 import { Attachment } from '../entities/attachment.entity';
 import { AuditLog } from '../entities/audit-log.entity';
@@ -161,7 +162,7 @@ export class DataRetentionService {
         for (;;) {
           const ids = await this.expiredTicketIds(this.manager, ticketCutoff, BATCH);
           if (!ids.length) break;
-          const paths = await this.manager.transaction((manager) =>
+          const paths = await inTransaction(this.manager, (manager) =>
             this.deleteTickets(manager, ids),
           );
           await this.deleteFiles(paths);

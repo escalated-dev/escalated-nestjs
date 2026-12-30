@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, LessThan, LessThanOrEqual, Repository } from 'typeorm';
+import { FindOptionsWhere, IsNull, LessThan, LessThanOrEqual, Or, Raw, Repository } from 'typeorm';
 import { MailerService } from '@nestjs-modules/mailer';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../../config/escalated.config';
 import { Newsletter, NewsletterDelivery } from '../../entities/newsletter';
@@ -38,13 +38,8 @@ export class NewsletterDispatcherService {
       return;
     }
 
-    // Not those of a newsletter that was paused meanwhile.
-    const waiting = { status: 'pending' as const, newsletter: { status: 'sending' as const } };
     const pending = await this.deliveries.find({
-      where: [
-        { ...waiting, next_attempt_at: IsNull() },
-        { ...waiting, next_attempt_at: LessThanOrEqual(new Date()) },
-      ],
+      where: this.mailable(),
       order: { id: 'ASC' as const },
       take: Math.min(batchSize, allowance),
     });
@@ -55,23 +50,34 @@ export class NewsletterDispatcherService {
       return;
     }
 
-    // Another run may have found the same ones; each is sent by the run that claims it.
-    const claimed: NewsletterDelivery[] = [];
     for (const delivery of pending) {
+      // Claimed right before it is mailed: meanwhile the newsletter may have been
+      // paused, or another run may have taken the delivery.
       const { affected } = await this.deliveries.update(
-        { id: delivery.id, status: 'pending' },
+        { ...this.mailable(), id: delivery.id },
         { status: 'queued', claimed_at: new Date() },
       );
-      if (affected !== 0) claimed.push(delivery);
-    }
-    this.incrementSentThisMinute(claimed.length);
-
-    for (const delivery of claimed) {
+      if (affected === 0) continue;
+      this.incrementSentThisMinute(1);
       await this.dispatchOne(delivery);
     }
 
     await this.finalizeCompletedNewsletters();
     await this.checkAutoPauseAcrossActiveNewsletters();
+  }
+
+  /** Pending, due, and of a newsletter that is being sent. */
+  private mailable(): FindOptionsWhere<NewsletterDelivery> {
+    const sending = this.newsletters
+      .createQueryBuilder('sending')
+      .select('sending.id')
+      .where('sending.status = :sending')
+      .getQuery();
+    return {
+      status: 'pending',
+      next_attempt_at: Or(IsNull(), LessThanOrEqual(new Date())),
+      newsletter_id: Raw((column) => `${column} IN (${sending})`, { sending: 'sending' }),
+    };
   }
 
   private async dispatchOne(delivery: NewsletterDelivery): Promise<void> {

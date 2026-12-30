@@ -20,6 +20,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { MailerService } from '@nestjs-modules/mailer';
 import { randomBytes } from 'crypto';
 import { In, Repository } from 'typeorm';
+import { inTransaction } from '../../services/transaction';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../../config/escalated.config';
 import { Contact } from '../../entities/contact.entity';
 import {
@@ -117,7 +118,7 @@ export class AdminNewsletterController {
     }
 
     // One transaction, so nobody sees it sending without its deliveries.
-    const newsletter = await this.newsletters.manager.transaction(async (manager) => {
+    const newsletter = await inTransaction(this.newsletters.manager, async (manager) => {
       const saved = await manager
         .withRepository(this.newsletters)
         .save(

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, FindOptionsWhere, In, Repository } from 'typeorm';
+import { inTransaction } from '../transaction';
 import { randomBytes } from 'crypto';
 import { Contact } from '../../entities/contact.entity';
 import { Newsletter, NewsletterDelivery } from '../../entities/newsletter';
@@ -33,7 +34,7 @@ export class NewsletterPlannerService {
     changes: Partial<Newsletter> = {},
     outer: EntityManager = this.newsletters.manager,
   ): Promise<boolean> {
-    return outer.transaction(async (manager) => {
+    return inTransaction(outer, async (manager) => {
       const newsletters = manager.withRepository(this.newsletters);
       // First, so nobody changes the newsletter while its recipients are read.
       const { affected } = await newsletters.update(

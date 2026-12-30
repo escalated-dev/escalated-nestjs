@@ -6,7 +6,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, QueryRunner, Repository, In, IsNull } from 'typeorm';
+import { EntityManager, Repository, In, IsNull, Not } from 'typeorm';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { v4 as uuidv4 } from 'uuid';
 import { TicketSubjectService, TicketSubjectSyncItem } from './ticket-subject.service';
@@ -22,6 +22,7 @@ import { comparableUserId, type UserId } from '../config/user-id-column';
 import { accessFeatureEnabled } from '../access/access-features';
 import { Ticket } from '../entities/ticket.entity';
 import { saveInboundWrite } from './email/inbound-write';
+import { inTransaction } from './transaction';
 import { TicketStatus } from '../entities/ticket-status.entity';
 import {
   pickDefaultStatus,
@@ -114,6 +115,7 @@ export class TicketService {
         .addSelect('MAX(reply.createdAt)', 'createdAt')
         .where('reply.ticketId IN (:...ticketIds)', { ticketIds })
         .andWhere('reply.isInternal = :isInternal', { isInternal: false })
+        .andWhere('reply.type <> :note', { note: 'note' })
         .groupBy('reply.ticketId')
         .getRawMany();
 
@@ -123,7 +125,7 @@ export class TicketService {
       // Fetch the actual reply rows for the max timestamps
       for (const lr of lastReplies) {
         const reply = await this.replyRepo.findOne({
-          where: { ticketId: lr.ticketId, isInternal: false },
+          where: { ticketId: lr.ticketId, isInternal: false, type: Not('note') },
           order: { createdAt: 'DESC' },
           select: { id: true, ticketId: true, userId: true, createdAt: true },
         });
@@ -654,14 +656,12 @@ export class TicketService {
       assigneeId: ticket.assigneeId ?? IsNull(),
       departmentId: ticket.departmentId ?? IsNull(),
     };
-    await this.sharedConnectionIdle();
-    await this.ticketRepo.manager.transaction(async (manager) => {
+    await inTransaction(this.ticketRepo.manager, async (manager) => {
       const tickets = manager.withRepository(this.ticketRepo);
       await alongside?.(manager);
-      const found = Object.keys(updateData).length
-        ? (await tickets.update(checked, updateData)).affected !== 0
-        : await tickets.existsBy(checked);
-      if (!found) throw new TicketChangedError();
+      // Also when only tags or custom fields change: this locks the row.
+      const { affected } = await tickets.update(checked, { updatedAt: new Date(), ...updateData });
+      if (affected === 0) throw new TicketChangedError();
       // This may have taken the ticket out of the caller's sight.
       await this.unscoped(async () => {
         if (tags) await tickets.save({ id, tags });
@@ -688,19 +688,6 @@ export class TicketService {
       throw new NotFoundException(`Ticket #${id} not found`);
     }
     return fresh;
-  }
-
-  /**
-   * On SQLite everything shares one connection, and a transaction fails if it
-   * starts while the save of an event listener is committing there. Waits for
-   * that, but not for ever: the caller may be inside a transaction itself.
-   */
-  private async sharedConnectionIdle(): Promise<void> {
-    const driver = this.ticketRepo.manager.connection?.driver as
-      { queryRunner?: QueryRunner } | undefined;
-    for (let turn = 0; turn < 1000 && driver?.queryRunner?.isTransactionActive; turn++) {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
   }
 
   /** Runs without the caller's ticket scope. */

@@ -1,6 +1,6 @@
 import { UnprocessableEntityException } from '@nestjs/common';
 import { TestingModule } from '@nestjs/testing';
-import { DataSource } from 'typeorm';
+import { DataSource, Not } from 'typeorm';
 import { AdminNewsletterController } from '../../../src/controllers/newsletter/admin-newsletter.controller';
 import { Contact } from '../../../src/entities';
 import {
@@ -189,6 +189,34 @@ describe('starting a newsletter', () => {
         'a@example.com',
         'b@example.com',
       ]);
+    });
+
+    it('stops when the newsletter is paused during the batch', async () => {
+      const id = await planned();
+      const sendMail = jest.fn(async () => {
+        await source.getRepository(Newsletter).update(id, { status: 'paused' });
+      });
+      await dispatcher(sendMail).dispatchBatch();
+      expect(sendMail).toHaveBeenCalledTimes(1);
+      const deliveries = source.getRepository(NewsletterDelivery);
+      expect(await deliveries.countBy({ newsletter_id: id, status: 'pending' })).toBe(1);
+    });
+
+    it('does not mail again what another run mailed while this one was slow', async () => {
+      await planned();
+      const sent: string[] = [];
+      const other = dispatcher(jest.fn(async ({ to }) => void sent.push(to)));
+      const slow = jest.fn(async ({ to }) => {
+        sent.push(to);
+        if (sent.length > 1) return;
+        // So slow that its claims expire.
+        await source
+          .getRepository(NewsletterDelivery)
+          .update({ status: 'queued', email_at_send: Not(to) }, { claimed_at: new Date(0) });
+        await other.dispatchBatch();
+      });
+      await dispatcher(slow).dispatchBatch();
+      expect(sent.sort()).toEqual(['a@example.com', 'b@example.com']);
     });
   });
 });

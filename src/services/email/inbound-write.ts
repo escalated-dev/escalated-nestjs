@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Repository } from 'typeorm';
+import { inTransaction } from '../transaction';
 import { InboundEmail } from '../../entities/inbound-email.entity';
 import type { Reply } from '../../entities/reply.entity';
 import type { Ticket } from '../../entities/ticket.entity';
@@ -22,7 +23,7 @@ export async function saveInboundWrite<T extends Ticket | Reply>(
   const claim = current?.claim;
   if (!current || current.committed || !claim?.deliveryKey) return repo.save(entity);
   const key = claim.deliveryKey;
-  const saved = await repo.manager.transaction(async (manager) => {
+  const saved = await inTransaction(repo.manager, async (manager) => {
     const inserted = await manager.getRepository(repo.target).save(entity);
     const receipt = await manager.update(
       InboundEmail,
