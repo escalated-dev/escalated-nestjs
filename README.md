@@ -172,12 +172,12 @@ The shared agent and admin pages require `@escalated-dev/escalated` 0.12.16 or l
 The package is not on npm. From your app's directory, build the tagged GitHub release and install the archive (needs Git; the [Escalated installer](https://github.com/escalated-dev/escalated/blob/main/installer/README.md) runs the same build and checks the release commit). Keep `escalated-packages/` with the app so lockfile installs keep working.
 
 ```bash
-git clone --depth 1 --branch v1.2.21 https://github.com/escalated-dev/escalated-nestjs.git ../escalated-nestjs
+git clone --depth 1 --branch v1.2.22 https://github.com/escalated-dev/escalated-nestjs.git ../escalated-nestjs
 npm --prefix ../escalated-nestjs ci
 npm --prefix ../escalated-nestjs run build
 mkdir -p escalated-packages
 npm pack ../escalated-nestjs --pack-destination escalated-packages
-npm install ./escalated-packages/escalated-dev-escalated-nestjs-1.2.21.tgz
+npm install ./escalated-packages/escalated-dev-escalated-nestjs-1.2.22.tgz
 ```
 
 Once the package is published to npm, `npm install @escalated-dev/escalated-nestjs` replaces these steps.

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.22] - 2026-12-30
+
 ### Security
 
 - Attachment downloads are always saved as a file, never shown in the browser, with `X-Content-Type-Options: nosniff`. Types other than PDF, GIF, JPEG, PNG, WebP and plain text are sent as `application/octet-stream`.

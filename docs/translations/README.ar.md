@@ -168,12 +168,12 @@
 ## البدء السريع
 
 ```bash
-git clone --depth 1 --branch v1.2.21 https://github.com/escalated-dev/escalated-nestjs.git ../escalated-nestjs
+git clone --depth 1 --branch v1.2.22 https://github.com/escalated-dev/escalated-nestjs.git ../escalated-nestjs
 npm --prefix ../escalated-nestjs ci
 npm --prefix ../escalated-nestjs run build
 mkdir -p escalated-packages
 npm pack ../escalated-nestjs --pack-destination escalated-packages
-npm install ./escalated-packages/escalated-dev-escalated-nestjs-1.2.21.tgz
+npm install ./escalated-packages/escalated-dev-escalated-nestjs-1.2.22.tgz
 ```
 
 بعد ذلك أضف `EscalatedModule.forRoot()` إلى `AppModule` مع `adminGuard` و`agentGuard` و`customerGuard` الخاصة بك، واضبط `ui: { enabled: true }` لتقديم الشاشات (فهي معطّلة افتراضيًا). يتطلب Node.js 22+ وNestJS 11 وTypeORM 0.3. يشرح [دليل البدء](../getting-started.md) كل خيار.
