@@ -19,8 +19,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The audit copy of an inbound webhook payload no longer keeps the base64 contents of inline-sent files (Postmark's `Attachments`, a Mailgun JSON post's `attachments`); names, types and content IDs stay.
 - Staff API `POST /tickets/{reference}/macro` now answers `Macro "<name>" applied.` as staff API contract v1 says. An unknown macro, or one that is neither shared nor yours, is 404 instead of 422. A missing or non-integer `macro_id` is still 422.
 
+### Security
+
+- Turning two-factor off needs an authenticator or recovery code, on the settings page and for API clients. It shares the challenge's limit of 5 attempts per user per minute, counted per enrolment. An unfinished setup is still removed without a code.
+- A recovery code can be used only once, also by two sign-ins at the same moment.
+- Two-factor checks read the enrolment from the primary database and past TypeORM's query cache, so an enrolment confirmed a moment ago is always asked for.
+- Moving a two-factor enrolment from the agent profile always clears the unsealed secret there. One left by an interrupted move is cleared at the next sign-in with a code. Turning two-factor off or resetting it at the same moment no longer lets the old enrolment come back. While it cannot be moved, requests are refused rather than let in without the challenge.
+- Giving an agent profile to another user (`AgentService.update` or `PUT /admin/agents/:id` with a new `userId`) first moves the previous user's two-factor enrolment off the profile, and no longer hands it to the new user. The agent's role still goes along unless the request sets one; when it is changed at the same moment the answer is 409.
+- Changing an agent profile with its current `userId` in the request (`AgentService.update` or `PUT /admin/agents/:id`) answers 409 when the profile is given to another user at the same moment. The new user no longer gets the change, such as a role. With number keys, `042` is the same user as `42` there. The users screen's roles picker and the role sync at SSO sign-in no longer give the new user a role either.
+- With `ESCALATED_USER_KEY_TYPE=string` on MySQL and MariaDB, user IDs are compared as text for two-factor, permissions, agent profiles, API tokens and customer tickets, so user `42` is no longer taken for user `042`.
+- Confirming a two-factor setup that a newer setup has just replaced is refused. Of two setups started at the same moment, one is kept and the other gets a 409 to try again.
+
+### Upgrading
+
+- Update the published `@escalated-dev/escalated` UI assets together with this version. Older ones do not ask for the code that turning two-factor off now needs.
+- Update all instances of the application together: an older one still turns two-factor off without a code.
+- For code that calls `TwoFactorService` itself: `setup` throws a `ConflictException` when another setup was started at the same moment, `confirmedFor` throws when an enrolment on the agent profile cannot be moved, and every method except `confirmedFor` and `isEnabled` throws without a user ID. `disable` and `reset` still need no code. `TwoFactorController.disable` takes the body first.
+- `AgentService.create` and `update`, and `POST` and `PUT /admin/agents`, ignore `twoFactorEnabled`, `twoFactorSecret` and `twoFactorRecoveryCodes`. Users enrol themselves, and `TwoFactorService.reset(userId)` removes an enrolment. `create` ignores an `id`, so it never changes an existing profile, and answers 409 when the user already has one, and `update` answers 409 when the profile is given to another user while someone else does the same.
+
 ### Documentation
 
+- The getting started guide says which string user IDs MySQL takes for the same user.
+- The requirements name the supported databases: PostgreSQL, MySQL and SQLite, with MariaDB handled like MySQL but not part of the test runs. They no longer promise every database TypeORM supports.
 - The quick start and getting started guide build the tagged GitHub release and install the archive, because the package is not on npm.
 
 ## [1.2.19] - 2026-12-19

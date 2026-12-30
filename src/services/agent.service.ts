@@ -1,17 +1,41 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
+import { FindOptionsWhere, EntityManager, Repository, In, IsNull } from 'typeorm';
 import { AgentProfile } from '../entities/agent-profile.entity';
 import { AgentCapacity } from '../entities/agent-capacity.entity';
 import { Skill } from '../entities/skill.entity';
 import { AgentSkill } from '../entities/agent-skill.entity';
 import { Ticket } from '../entities/ticket.entity';
-import { UserId } from '../config/user-id-column';
+import { comparableUserId, isStoredUserId, UserId } from '../config/user-id-column';
+import { exactly, isUniqueViolation, TwoFactorService } from './two-factor.service';
 
 export interface AgentSkillAssignment {
   skillId: number;
   proficiency?: number;
 }
+
+/**
+ * Without the columns in which earlier versions kept a two-factor enrolment. What is
+ * left there is only moved or cleared: see `TwoFactorService`.
+ */
+function withoutTwoFactor(data: Partial<AgentProfile>): Partial<AgentProfile> {
+  const {
+    twoFactorEnabled: _twoFactorEnabled,
+    twoFactorSecret: _twoFactorSecret,
+    twoFactorRecoveryCodes: _twoFactorRecoveryCodes,
+    ...rest
+  } = data;
+  return rest;
+}
+
+const changed = () =>
+  new ConflictException('The agent profile has just been changed. Please try again.');
 
 @Injectable()
 export class AgentService {
@@ -26,6 +50,7 @@ export class AgentService {
     private readonly agentSkillRepo: Repository<AgentSkill>,
     @InjectRepository(Ticket)
     private readonly ticketRepo: Repository<Ticket>,
+    @Optional() private readonly twoFactor?: TwoFactorService,
   ) {}
 
   async findAll(): Promise<AgentProfile[]> {
@@ -46,7 +71,7 @@ export class AgentService {
 
   async findByUserId(userId: UserId): Promise<AgentProfile> {
     const profile = await this.profileRepo.findOne({
-      where: { userId },
+      where: { userId: comparableUserId(userId) },
       relations: { departments: true },
     });
     if (!profile) throw new NotFoundException(`Agent profile for user #${userId} not found`);
@@ -55,14 +80,22 @@ export class AgentService {
 
   async getSkillsForUser(userId: UserId): Promise<AgentSkill[]> {
     return this.agentSkillRepo.find({
-      where: { userId },
+      where: { userId: comparableUserId(userId) },
       relations: { skill: true },
     });
   }
 
   async create(data: Partial<AgentProfile>): Promise<AgentProfile> {
-    const profile = this.profileRepo.create(data);
-    const saved = await this.profileRepo.save(profile);
+    // Without an ID, so this always inserts and never changes an existing profile.
+    const { id: _id, ...values } = withoutTwoFactor(data);
+    const profile = this.profileRepo.create(values);
+    const saved = await this.profileRepo.save(profile).catch(async (error) => {
+      // It can also come from the departments.
+      const exists =
+        isUniqueViolation(error) && (await this.hasProfile(data.userId).catch(() => false));
+      if (!exists) throw error;
+      throw new ConflictException(`User #${data.userId} already has an agent profile`);
+    });
 
     // Create capacity record
     await this.capacityRepo.save({
@@ -71,13 +104,115 @@ export class AgentService {
       currentTickets: 0,
     });
 
-    return this.findById(saved.id);
+    return this.current(saved.id);
   }
 
   async update(id: number, data: Partial<AgentProfile>): Promise<AgentProfile> {
-    await this.findById(id);
-    await this.profileRepo.update(id, data);
-    return this.findById(id);
+    if (data.userId === null || data.userId === '') {
+      throw new BadRequestException('An agent profile needs a user');
+    }
+    const { owner, roleId, enabled, secret } = await this.legacyTwoFactor(id);
+    const { userId: next, ...changes } = withoutTwoFactor(data);
+    if (next !== undefined && !isStoredUserId(next, owner)) {
+      // What an earlier version kept here for the previous user is moved to their own
+      // enrolment first, and is never handed to the next one.
+      if (enabled && secret && !(await this.twoFactor?.confirmedFor(owner))) throw changed();
+      // The role goes along unless one is sent, but not one given since it was read.
+      const role = changes.roleId === undefined ? { roleId: roleId ?? IsNull() } : {};
+      const given = await this.profileRepo.update(
+        { id, userId: owner, ...role },
+        {
+          ...changes,
+          userId: next,
+          twoFactorEnabled: false,
+          twoFactorSecret: null as any,
+          twoFactorRecoveryCodes: null as any,
+        },
+      );
+      if (given.affected === 0) throw changed();
+    } else if (Object.keys(changes).length) {
+      // Meant for the user that was sent: another request may give the profile away now.
+      const criteria = next === undefined ? { id } : { id, userId: owner };
+      const { affected } = await this.profileRepo.update(criteria, changes);
+      // MySQL can also report 0 when the values were the same already.
+      if (next !== undefined && affected === 0 && !(await this.has(criteria, changes))) {
+        throw changed();
+      }
+    }
+    if (next === undefined) return this.current(id);
+    // It may have been given away since, also when there was nothing to write.
+    return this.current(id, isStoredUserId(next, owner) ? owner : comparableUserId(next));
+  }
+
+  /** Whether the profile has these values as stored now. */
+  private async has(
+    criteria: FindOptionsWhere<AgentProfile>,
+    values: Partial<AgentProfile>,
+  ): Promise<boolean> {
+    const where: Record<string, unknown> = { ...criteria };
+    for (const [name, value] of Object.entries(values)) {
+      if (value !== undefined) where[name] = value ?? IsNull();
+    }
+    return !!(await this.onPrimary((manager) =>
+      manager.findOne(AgentProfile, { where, cache: false }),
+    ));
+  }
+
+  private async hasProfile(user: UserId | undefined): Promise<boolean> {
+    const userId = comparableUserId(user);
+    const profile = await this.onPrimary((manager) =>
+      manager.findOne(AgentProfile, { where: exactly({ userId }), cache: false }),
+    );
+    return !!profile;
+  }
+
+  /**
+   * `findById`, but as stored now: from the primary and past the query cache.
+   * With a user, only while it is theirs.
+   */
+  private async current(id: number, userId?: UserId): Promise<AgentProfile> {
+    const profile = await this.onPrimary((manager) =>
+      manager.findOne(AgentProfile, {
+        where: exactly(userId === undefined ? { id } : { id, userId }),
+        relations: { departments: true },
+        cache: false,
+      }),
+    );
+    if (!profile && userId !== undefined) throw changed();
+    if (!profile) throw new NotFoundException(`Agent profile #${id} not found`);
+    return profile;
+  }
+
+  /**
+   * Whose profile it is now, and what an earlier version kept there for them. The user
+   * ID is read as text: better-sqlite3 rounds a large bigint.
+   */
+  private async legacyTwoFactor(
+    id: number,
+  ): Promise<{ owner: string; roleId: number | null; enabled: unknown; secret: string | null }> {
+    const row = await this.onPrimary((manager) => {
+      const text = /mysql|mariadb/.test(manager.connection.options.type) ? 'CHAR' : 'VARCHAR(255)';
+      return manager
+        .createQueryBuilder(AgentProfile, 'profile')
+        .select(`CAST(profile.userId AS ${text})`, 'owner')
+        .addSelect('profile.roleId', 'roleId')
+        .addSelect('profile.twoFactorEnabled', 'enabled')
+        .addSelect('profile.twoFactorSecret', 'secret')
+        .where('profile.id = :id', exactly({ id }))
+        .cache(false)
+        .getRawOne();
+    });
+    if (!row) throw new NotFoundException(`Agent profile #${id} not found`);
+    return row;
+  }
+
+  private async onPrimary<T>(read: (manager: EntityManager) => Promise<T>): Promise<T> {
+    const runner = this.profileRepo.manager.connection.createQueryRunner('master');
+    try {
+      return await read(runner.manager);
+    } finally {
+      await runner.release();
+    }
   }
 
   async delete(id: number): Promise<void> {

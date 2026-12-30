@@ -25,7 +25,7 @@ import { LessThan, Repository } from 'typeorm';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { AccessControlService } from '../access/access-control.service';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
-import { UserId } from '../config/user-id-column';
+import { comparableUserId, type UserId } from '../config/user-id-column';
 import { AgentProfile, ApiToken, ExtensionCode } from '../entities';
 import { EscalatedAgentGuard } from '../guards/escalated-route.guard';
 import { version } from '../mcp/mcp-server';
@@ -172,7 +172,7 @@ export class ExtensionConsentController {
   @Get('browser-extensions')
   async index(@Req() req: any) {
     const rows = await this.tokens.find({
-      where: { userId: this.owner(req), kind: KIND, isActive: true },
+      where: { userId: comparableUserId(this.owner(req)), kind: KIND, isActive: true },
       order: { id: 'DESC' },
     });
     return inertia('Escalated/Agent/BrowserExtensions', {
@@ -192,7 +192,13 @@ export class ExtensionConsentController {
   async destroy(@Req() req: any, @Param('id') id: string) {
     if (
       !/^[0-9]+$/.test(id) ||
-      !(await this.tokens.delete({ id: Number(id), kind: KIND, userId: this.owner(req) })).affected
+      !(
+        await this.tokens.delete({
+          id: Number(id),
+          kind: KIND,
+          userId: comparableUserId(this.owner(req)),
+        })
+      ).affected
     )
       throw new NotFoundException();
     return back(agentPath(req) + '/browser-extensions');

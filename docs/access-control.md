@@ -155,17 +155,20 @@ Then set `access: { twoFactor: true }` or `ESCALATED_TWO_FACTOR=true`.
 - The challenge posts `code` or `recovery_code` to
   `POST /escalated/two-factor/challenge`. Success regenerates the session id
   (keeping its data), marks the session for that user and returns to the page
-  they asked for. Failure is a validation error on the field sent. Five
-  attempts per user per minute; then 429.
+  they asked for. Failure is a validation error on the field sent. The
+  challenge and `disable` share five attempts per enrolment per minute; then 429.
 - Eight single-use recovery codes are issued at setup. A code that signs
   someone in is removed.
 - Enrolment, `GET /escalated/admin/settings/two-factor`
   (`Escalated/Admin/Settings/TwoFactor`) with `setup`, `confirm` and `disable`
   posts, is open to every staff user (admin or agent guard), not only admins,
-  and needs no permission. Confirming marks the session as passed.
+  and needs no permission. Confirming marks the session as passed. `disable`
+  takes a `code` or `recovery_code` for a confirmed enrolment, from the page and
+  from API clients. An unfinished setup is removed without one.
 - API token requests are not session-based and are not challenged.
 - Enrolments that earlier versions kept on the agent profile are moved to
-  `escalated_two_factor`, sealed, the first time they are used.
+  `escalated_two_factor`, sealed, the first time they are used, or when the
+  profile is given to another user.
 
 ### Requiring it
 
@@ -177,7 +180,8 @@ enrolment is sent to enrol and can use nothing else until they do. Pages get
 
 ### Lost device
 
-`moduleRef.get(TwoFactorService).reset(userId)` removes a user's enrolment.
+`moduleRef.get(TwoFactorService).reset(userId)` removes a user's enrolment
+without a code.
 
 ### While it is off
 

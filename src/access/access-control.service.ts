@@ -11,7 +11,7 @@ import { RequestMethod } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
-import type { UserId } from '../config/user-id-column';
+import { comparableUserId, type UserId } from '../config/user-id-column';
 import { AgentProfile } from '../entities/agent-profile.entity';
 import { Role } from '../entities/role.entity';
 import { TicketStatus } from '../entities/ticket-status.entity';
@@ -82,7 +82,9 @@ export class AccessControlService {
   async userPermissions(userId: UserId | null | undefined): Promise<string[]> {
     if (!present(userId)) return [];
     try {
-      const profile = await this.profiles.findOne({ where: { userId } });
+      const profile = await this.profiles.findOne({
+        where: { userId: comparableUserId(userId) },
+      });
       if (!profile?.roleId) return [];
       const roles = await this.roles.find({
         where: { id: In([profile.roleId]) },

@@ -11,7 +11,7 @@ import {
   caseSensitiveEquals,
 } from '../config/ticket-access';
 import { SlaService } from './sla.service';
-import { UserId } from '../config/user-id-column';
+import { comparableUserId, type UserId } from '../config/user-id-column';
 import { Ticket } from '../entities/ticket.entity';
 import { saveInboundWrite } from './email/inbound-write';
 import { TicketStatus } from '../entities/ticket-status.entity';
@@ -350,7 +350,9 @@ export class TicketService {
     }
 
     if (filters.requesterId) {
-      qb.andWhere('ticket.requesterId = :requesterId', { requesterId: filters.requesterId });
+      qb.andWhere('ticket.requesterId = :requesterId', {
+        requesterId: comparableUserId(filters.requesterId),
+      });
     }
 
     const sortBy = filters.sortBy || 'createdAt';

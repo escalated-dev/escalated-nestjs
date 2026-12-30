@@ -2,11 +2,15 @@
 
 ## Requirements
 
-- `@escalated-dev/escalated` 0.12.14 or later for the shared agent and admin pages
+- `@escalated-dev/escalated` 0.12.16 or later for the shared agent and admin pages
 - Node.js 22+ for the current dependency graph
 - NestJS 11
 - TypeORM 0.3.x (the published peer range)
-- Any TypeORM-supported database (PostgreSQL, MySQL, SQLite, etc.)
+- PostgreSQL, MySQL or SQLite (`better-sqlite3`), the databases the tests run on.
+  MariaDB is handled like MySQL but is not part of the test runs. Prefer
+  `type: 'mariadb'` for it: with `'mysql'`, rolling back the
+  `EscalationRuleContract` migration fails there. Other TypeORM databases, such
+  as SQL Server and Oracle, are not supported
 
 The manifest's broader Node 20 and Nest 10 compatibility declarations are under
 review. See the [dependency audit](dependency-audit.md) for the existing
@@ -401,6 +405,12 @@ change — the default (`int`) produces exactly the same schema as before.
 `uuid` and `string` both map to a portable `varchar(255)` that can hold a UUID
 or a stringified integer id. All Escalated APIs accept a host user id as either
 a `number` or a `string` (`UserId`).
+
+With MySQL's default collation, IDs that differ only in case or accents
+(`Alice` and `alice`) share one agent profile, role and two-factor enrolment.
+Some other collations, such as `utf8mb4_general_ci`, also ignore trailing
+spaces. If your user table tells such IDs apart, give Escalated's user ID
+columns a binary collation such as `utf8mb4_0900_bin`.
 
 ### 3. Database migration
 

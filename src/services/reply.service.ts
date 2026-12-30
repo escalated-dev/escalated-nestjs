@@ -12,7 +12,7 @@ import { TicketFollower } from '../entities/ticket-follower.entity';
 import { resolveFollowerUserIds } from './follower-recipients';
 import { CreateReplyDto } from '../dto/create-reply.dto';
 import { TicketAccess } from '../config/ticket-access';
-import { UserId } from '../config/user-id-column';
+import { comparableUserId, type UserId } from '../config/user-id-column';
 import { isCustomerSideReply } from './ticket-reads.service';
 import {
   ESCALATED_EVENTS,
@@ -47,7 +47,7 @@ export class ReplyService {
       return null;
     }
     const profile = await this.agentProfileRepo.findOne({
-      where: { userId },
+      where: { userId: comparableUserId(userId) },
       select: { userId: true, displayName: true },
     });
     return profile?.displayName ?? `User #${userId}`;
