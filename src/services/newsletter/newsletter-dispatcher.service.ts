@@ -4,6 +4,7 @@ import { FindOptionsWhere, IsNull, LessThan, LessThanOrEqual, Or, Raw, Repositor
 import { MailerService } from '@nestjs-modules/mailer';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../../config/escalated.config';
 import { Newsletter, NewsletterDelivery } from '../../entities/newsletter';
+import { inTransaction } from '../transaction';
 import { NewsletterRendererService } from './newsletter-renderer.service';
 
 @Injectable()
@@ -53,9 +54,13 @@ export class NewsletterDispatcherService {
     for (const delivery of pending) {
       // Claimed right before it is mailed: meanwhile the newsletter may have been
       // paused, or another run may have taken the delivery.
-      const { affected } = await this.deliveries.update(
-        { ...this.mailable(), id: delivery.id },
-        { status: 'queued', claimed_at: new Date() },
+      const { affected } = await inTransaction(this.newsletters.manager, (manager) =>
+        manager
+          .withRepository(this.deliveries)
+          .update(
+            { ...this.mailable(), id: delivery.id },
+            { status: 'queued', claimed_at: new Date() },
+          ),
       );
       if (affected === 0) continue;
       this.incrementSentThisMinute(1);
@@ -157,19 +162,24 @@ export class NewsletterDispatcherService {
 
   private async finalizeCompletedNewsletters(): Promise<void> {
     const sending = await this.newsletters.find({ where: { status: 'sending' } });
+    const open = this.deliveries
+      .createQueryBuilder('open')
+      .select('open.newsletter_id')
+      .where("open.status IN ('pending', 'queued')")
+      .getQuery();
     for (const n of sending) {
-      const remaining = await this.deliveries.count({
-        where: [
-          { newsletter_id: n.id, status: 'pending' },
-          { newsletter_id: n.id, status: 'queued' },
-        ],
-      });
-      if (remaining === 0) {
-        await this.newsletters.update(n.id, {
-          status: 'sent',
-          sent_at: n.sent_at ?? new Date(),
-        });
-      }
+      // In turn with the planner, which writes the status before the deliveries.
+      await inTransaction(this.newsletters.manager, (manager) =>
+        manager.withRepository(this.newsletters).update(
+          {
+            id: Raw((column) => `${column} = :newsletter AND ${column} NOT IN (${open})`, {
+              newsletter: n.id,
+            }),
+            status: 'sending',
+          },
+          { status: 'sent', sent_at: n.sent_at ?? new Date() },
+        ),
+      );
     }
   }
 

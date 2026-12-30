@@ -146,6 +146,27 @@ describe('Newsletter HTTP smoke tests', () => {
     });
   });
 
+  it('does not delete a draft that started sending meanwhile', async () => {
+    const newsletters = {
+      findOne: jest.fn(async () => ({ id: 3, status: 'draft' })),
+      delete: jest.fn(async (criteria: any) => ({
+        affected: criteria?.status === 'draft' ? 0 : 1,
+      })),
+    };
+    const controller = new AdminNewsletterController(
+      { enableNewsletters: true, newsletters: {} },
+      { require: jest.fn() } as any,
+      {} as any,
+      {} as any,
+      newsletters as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
+    await expect(controller.destroy({}, 3)).rejects.toThrow(UnprocessableEntityException);
+    expect(newsletters.delete).toHaveBeenCalledWith({ id: 3, status: 'draft' });
+  });
+
   it('webhook handlers extract token and map sendgrid spam reports', async () => {
     const tracker = {
       recordOpen: jest.fn(),

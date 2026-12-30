@@ -218,5 +218,24 @@ describe('starting a newsletter', () => {
       await dispatcher(slow).dispatchBatch();
       expect(sent.sort()).toEqual(['a@example.com', 'b@example.com']);
     });
+
+    it('does not finish a newsletter that is still being planned', async () => {
+      const newsletter = await due();
+      const segments = app.get(ContactSegmentResolverService, { strict: false });
+      const resolve = segments.resolveSendable.bind(segments);
+      const sendMail = jest.fn();
+      let overlapping: Promise<void> | undefined;
+      const spy = jest.spyOn(segments, 'resolveSendable').mockImplementation(async (...args) => {
+        overlapping = dispatcher(sendMail).dispatchBatch();
+        await new Promise((done) => setTimeout(done, 50));
+        return resolve(...args);
+      });
+      await app.get(NewsletterPlannerService, { strict: false }).plan(newsletter);
+      spy.mockRestore();
+      await overlapping;
+      await dispatcher(sendMail).dispatchBatch();
+      expect(sendMail).toHaveBeenCalledTimes(2);
+      expect((await state(newsletter.id)).status).toBe('sent');
+    });
   });
 });

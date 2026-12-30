@@ -1,11 +1,16 @@
 import type { DataSource, EntityManager, QueryRunner } from 'typeorm';
 
+const MAX_WAIT_MS = 5000;
 const queues = new WeakMap<DataSource, Promise<unknown>>();
 
 /**
  * `manager.transaction(work)`, one after another where everything shares one
  * connection: two transactions at once would mix there. With a manager that is
  * already in a transaction, the work joins it.
+ *
+ * TypeORM gives a plain `save()` a transaction of its own, outside the queue, so
+ * this also waits for that. One that stays open is somebody else's: joining it
+ * would tie this work to their rollback, so it fails instead.
  */
 export function inTransaction<T>(
   manager: EntityManager,
@@ -16,7 +21,16 @@ export function inTransaction<T>(
     return manager.transaction(work);
   }
   const turn = (queues.get(source) ?? Promise.resolve()).then(async () => {
-    await savesFinished(source);
+    const driver = source.driver as { queryRunner?: QueryRunner };
+    const deadline = Date.now() + MAX_WAIT_MS;
+    while (driver.queryRunner?.isTransactionActive) {
+      if (Date.now() > deadline) {
+        throw new Error(
+          'Another transaction is open on the shared SQLite connection. Finish it first, or call Escalated outside of it.',
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
     return manager.transaction(work);
   });
   queues.set(
@@ -24,16 +38,4 @@ export function inTransaction<T>(
     turn.catch(() => undefined),
   );
   return turn;
-}
-
-/**
- * TypeORM gives a plain `save()` a transaction of its own, outside the queue;
- * starting while one commits fails. Not for ever, as the host may call from
- * inside its own transaction.
- */
-async function savesFinished(source: DataSource): Promise<void> {
-  const driver = source.driver as { queryRunner?: QueryRunner };
-  for (let turn = 0; turn < 1000 && driver.queryRunner?.isTransactionActive; turn++) {
-    await new Promise((resolve) => setImmediate(resolve));
-  }
 }

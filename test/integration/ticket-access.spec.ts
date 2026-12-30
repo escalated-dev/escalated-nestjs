@@ -348,10 +348,61 @@ describe('configurable ticket access over HTTP', () => {
       }
     });
 
-    it('writes the ticket row also when only its tags are set', async () => {
+    it('checks a macro assignment again when the ticket moved meanwhile', async () => {
+      const tickets = app.get(TicketService);
+      const target = await inOwn();
+      const macro = await source.getRepository(Macro).save({
+        name: 'Assign',
+        scope: 'shared',
+        isActive: true,
+        actions: [{ type: 'assign', value: OWN_AGENT }],
+      } as Partial<Macro>);
+      const check = jest.spyOn(tickets, 'canTake').mockImplementationOnce(async () => {
+        await source.getRepository(Ticket).update(target.id, { departmentId: hidden.departmentId });
+        return true;
+      });
+      await expect(app.get(MacroService).execute(macro.id, target.id, ADMIN)).rejects.toThrow(
+        'cannot be assigned',
+      );
+      check.mockRestore();
+      expect((await fresh(target.id)).assigneeId).toBeNull();
+    });
+
+    it('refuses a chat transfer whose agent stops being eligible during it', async () => {
+      const tickets = app.get(TicketService);
+      const target = await inOwn();
+      await source.getRepository(Ticket).update(target.id, { assigneeId: ADMIN });
+      const chats = source.getRepository(ChatSession);
+      const session = await chats.save({
+        ticketId: target.id,
+        status: 'waiting',
+        lastActivityAt: new Date(),
+      } as Partial<ChatSession>);
+      const check = jest.spyOn(tickets, 'canTake');
+      check.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      try {
+        await expect(
+          app
+            .get(ChatSessionService)
+            .transfer(session.id, { toAgentId: ADMIN, toDepartmentId: hidden.departmentId }, ADMIN),
+        ).rejects.toThrow('cannot access');
+        expect((await chats.findOneByOrFail({ id: session.id })).status).toBe('waiting');
+        expect(await fresh(target.id)).toMatchObject({
+          assigneeId: ADMIN,
+          departmentId: visible.departmentId,
+        });
+      } finally {
+        check.mockRestore();
+        await chats.delete(session.id);
+      }
+    });
+
+    it('writes the ticket row for a change of its tags only, but not for an empty one', async () => {
       const target = await inOwn();
       const rows = source.getRepository(Ticket);
       await rows.update(target.id, { updatedAt: new Date('2020-01-01T00:00:00Z') });
+      await app.get(TicketService).update(target.id, {} as any, ADMIN);
+      expect((await fresh(target.id)).updatedAt.getFullYear()).toBeLessThanOrEqual(2020);
       await app.get(TicketService).update(target.id, { tagIds: [] } as any, ADMIN);
       expect((await fresh(target.id)).updatedAt.getFullYear()).toBeGreaterThan(2020);
     });

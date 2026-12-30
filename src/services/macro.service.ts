@@ -224,7 +224,10 @@ export class MacroService {
         await this.ticketRepo.update(ticket.id, { priority: action.value });
         break;
       case 'assign':
-        await this.ticketRepo.update(ticket.id, { assigneeId: action.value });
+        // Through TicketService, which checks again if the ticket moved meanwhile.
+        if (this.tickets)
+          await this.tickets.update(ticket.id, { assigneeId: action.value }, userId);
+        else await this.ticketRepo.update(ticket.id, { assigneeId: action.value });
         break;
       case 'add_reply':
         await this.replyRepo.save({

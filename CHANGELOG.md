@@ -33,9 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Newsletter click links keep the `&` in an address; it arrived as `&amp;`.
 - Data retention also deletes the files of deleted attachments and, with a closed ticket, the contents of its stored inbound emails. Their delivery key, Message-ID and outcome stay, so a redelivery does not open the ticket again. Files are deleted by storages with the new optional `delete(path)`, which `LocalFileAttachmentStorage` has.
 - Of two agents accepting a chat at the same moment, only one gets it.
-- Knowledge base feedback counts once per article for each signed-in user, or each client address when the request has no `req.user`, and only on published articles. Votes are remembered in `escalated_sso_message_ids`. Without that table (its migration belongs to SSO) each process remembers the latest 10,000 until it restarts.
+- Knowledge base feedback counts once per article for each signed-in user, or each client address when the request has no `req.user`, and only on published articles. `helpful` must be true or false; anything else is a 422. Votes are remembered in `escalated_sso_message_ids`. Without that table (its migration belongs to SSO) each process remembers the latest 10,000 until it restarts.
 - A chat can be transferred to a department the agent cannot see. The chat and its ticket change together or not at all.
 - A newsletter that is paused, also automatically after too many bounces, is no longer mailed. Its remaining recipients get it only if its status is set back to `sending`. Two overlapping runs no longer mail the same recipient twice.
+- A newsletter that starts sending while it is being deleted is kept.
+- A macro that assigns the ticket without moving it also writes the activity and sends `ticket.assigned`.
+- On SQLite, transactions wait for each other. Inside an open transaction of your own, changing a ticket fails after 5 seconds instead of joining it.
 - A newsletter gets the status `sending` together with its deliveries. It could be marked sent before they existed.
 - A ticket change whose ticket was deleted or moved out of the agent's sight in the meantime answers 404 and sends no events. One that was reassigned or moved is checked again and, if that happens twice, answers 409.
 - A ticket and its tags, custom fields and activity change together or not at all.

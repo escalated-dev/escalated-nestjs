@@ -48,17 +48,22 @@ describe('Newsletter engine services', () => {
       const query: any = { select: () => query, where: () => query, getQuery: () => '' };
       const newsletters = {
         createQueryBuilder: () => query,
+        manager: {
+          transaction: (work: any) => work({ withRepository: (repository: any) => repository }),
+        },
         find: jest.fn(async (opts?: any) =>
           opts?.where?.status === 'sending' && newsletter.status === 'sending' ? [newsletter] : [],
         ),
         update: jest.fn(async (criteria: any, patch: any) => {
-          if (criteria === 1 || criteria?.id === 1) Object.assign(newsletter, patch);
+          const open = rows.some((row) => ['pending', 'queued'].includes(row.status));
+          if (patch.status === 'sent' ? !open : criteria === 1) Object.assign(newsletter, patch);
         }),
         increment: jest.fn(async (_criteria: any, field: string, amount: number) => {
           newsletter[field] += amount;
         }),
       };
       const deliveries = {
+        createQueryBuilder: () => query,
         find: jest.fn(async (opts?: any) => {
           if (opts?.where?.status === 'pending') {
             return rows

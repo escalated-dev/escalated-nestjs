@@ -419,14 +419,14 @@ export class TicketService {
 
   /**
    * Changes a ticket in one transaction, before the ticket's own row with what
-   * `alongside` writes; events go out once it is committed. The checks read the
+   * `alongside` writes (it gets the assignee that will be set); events go out once it is committed. The checks read the
    * ticket first, so the write is only for the assignee and department they saw.
    */
   async update(
     id: number,
     dto: UpdateTicketDto,
     userId: UserId,
-    alongside?: (manager: EntityManager) => Promise<unknown>,
+    alongside?: (manager: EntityManager, assigneeId?: UserId | null) => Promise<unknown>,
   ): Promise<Ticket> {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
@@ -442,7 +442,7 @@ export class TicketService {
     id: number,
     dto: UpdateTicketDto,
     userId: UserId,
-    alongside?: (manager: EntityManager) => Promise<unknown>,
+    alongside?: (manager: EntityManager, assigneeId?: UserId | null) => Promise<unknown>,
   ): Promise<Ticket> {
     const ticket = await this.findById(id);
     const present = String(ticket.assigneeId ?? '');
@@ -656,20 +656,26 @@ export class TicketService {
       assigneeId: ticket.assigneeId ?? IsNull(),
       departmentId: ticket.departmentId ?? IsNull(),
     };
-    await inTransaction(this.ticketRepo.manager, async (manager) => {
-      const tickets = manager.withRepository(this.ticketRepo);
-      await alongside?.(manager);
-      // Also when only tags or custom fields change: this locks the row.
-      const { affected } = await tickets.update(checked, { updatedAt: new Date(), ...updateData });
-      if (affected === 0) throw new TicketChangedError();
-      // This may have taken the ticket out of the caller's sight.
-      await this.unscoped(async () => {
-        if (tags) await tickets.save({ id, tags });
-        await this.writeCustomFields(id, dto, customValues, manager);
-        const activity = manager.withRepository(this.activityRepo);
-        for (const entry of activities) await activity.save(entry);
+    const custom = this.customFields ? customValues?.length : dto.customFields;
+    if (alongside || tags || custom || Object.keys(updateData).length) {
+      await inTransaction(this.ticketRepo.manager, async (manager) => {
+        const tickets = manager.withRepository(this.ticketRepo);
+        await alongside?.(manager, dto.assigneeId);
+        // Also when only tags or custom fields change: this locks the row.
+        const { affected } = await tickets.update(checked, {
+          updatedAt: new Date(),
+          ...updateData,
+        });
+        if (affected === 0) throw new TicketChangedError();
+        // This may have taken the ticket out of the caller's sight.
+        await this.unscoped(async () => {
+          if (tags) await tickets.save({ id, tags });
+          await this.writeCustomFields(id, dto, customValues, manager);
+          const activity = manager.withRepository(this.activityRepo);
+          for (const entry of activities) await activity.save(entry);
+        });
       });
-    });
+    }
 
     // Every event carries the ticket as written, not the copy read before the change.
     const fresh = await this.unscoped(() => this.findById(id));

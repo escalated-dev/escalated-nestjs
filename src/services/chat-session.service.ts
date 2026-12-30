@@ -205,7 +205,11 @@ export class ChatSessionService {
       session.ticketId,
       ticketChanges as any,
       causerId,
-      async (manager) => {
+      async (manager, assigneeId) => {
+        // They were eligible above, but not any more.
+        if (toAgentId !== null && assigneeId == null) {
+          throw new BadRequestException('Agent cannot access this ticket');
+        }
         const current = await manager.findOneBy(ChatSession, { id: sessionId });
         if (!current) throw new NotFoundException(`Chat session not found: ${sessionId}`);
         if (current.status === 'ended') throw new BadRequestException('Chat session has ended.');

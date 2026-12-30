@@ -255,7 +255,9 @@ export class AdminNewsletterController {
     if (newsletter.status !== 'draft') {
       abort422('Only drafts can be deleted');
     }
-    await this.newsletters.delete(newsletter.id);
+    // Sending may have started since it was read.
+    const { affected } = await this.newsletters.delete({ id: newsletter.id, status: 'draft' });
+    if (affected === 0) abort422('Only drafts can be deleted');
     return redirect('/admin/newsletters');
   }
 

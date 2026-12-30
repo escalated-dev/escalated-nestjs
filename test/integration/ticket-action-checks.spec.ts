@@ -219,13 +219,17 @@ describe('checks on ticket actions', () => {
       articles.save({ title: slug, slug, content: 'x', status } as Partial<KbArticle>);
     const published = await article('published', 'published');
     const draft = await article('draft', 'draft');
-    const rate = (id: number, helpful: boolean, user = CUSTOMER) =>
+    const rate = (id: number, helpful: unknown, user = CUSTOMER) =>
       apiFetch(base, `/escalated/customer/kb/articles/${id}/rate`, {
         as: 'customer',
         headers: { 'x-user': String(user) },
         body: { helpful },
       });
 
+    // Neither true nor false: refused, and the vote stays available.
+    for (const helpful of [undefined, 'maybe']) {
+      expect((await rate(published.id, helpful)).status).toBe(422);
+    }
     for (const helpful of [true, true, false]) {
       expect((await rate(published.id, helpful)).status).toBe(201);
     }
