@@ -1,9 +1,10 @@
 import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Not, Repository } from 'typeorm';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Reply } from '../entities/reply.entity';
 import { saveInboundWrite } from './email/inbound-write';
+import type { InboundRouteResult } from './email/inbound-router.service';
 import { Ticket } from '../entities/ticket.entity';
 import { ChatSession } from '../entities/chat-session.entity';
 import { TicketActivity } from '../entities/ticket-activity.entity';
@@ -77,39 +78,48 @@ export class ReplyService {
           })
         : null;
 
+    // A note is internal, also when the flag is left out.
+    const internal = dto.isInternal || dto.type === 'note';
     const reply = this.replyRepo.create({
       ticketId,
       userId,
       body: dto.body,
       type: dto.type || 'reply',
-      isInternal: dto.isInternal || false,
+      isInternal: internal,
       metadata: options.metadata ?? null,
     });
 
-    const saved = await saveInboundWrite(this.replyRepo, reply, (record) => ({
+    const receipt = (record: Reply): InboundRouteResult => ({
       outcome: 'reply_added',
       matchedTicketId: ticketId,
       createdReplyId: record.id,
-    }));
-
-    // A customer-side public reply or chat message is unread activity for
-    // agents (ADR 2026-11-05-agent-panel-data); agents' own work is not.
-    if (isCustomerSideReply(saved, ticket)) {
-      await this.ticketRepo.update(ticketId, { lastCustomerActivityAt: new Date() });
-    }
-
-    // Track first response for SLA
-    if (!ticket.firstRespondedAt && !dto.isInternal && ticket.requesterId !== userId) {
-      await this.ticketRepo.update(ticketId, { firstRespondedAt: new Date() });
-    }
-
-    // Activity log
-    await this.activityRepo.save({
-      ticketId,
-      userId,
-      action: dto.isInternal ? 'internal_note_added' : 'reply_added',
-      description: dto.isInternal ? 'Internal note added' : 'Reply added',
     });
+    const saved = await saveInboundWrite(
+      this.replyRepo,
+      reply,
+      receipt,
+      async (manager, record) => {
+        const tickets = manager.withRepository(this.ticketRepo);
+        // A customer-side public reply or chat message is unread activity for
+        // agents (ADR 2026-11-05-agent-panel-data); agents' own work is not.
+        if (isCustomerSideReply(record, ticket)) {
+          await tickets.update(ticketId, { lastCustomerActivityAt: new Date() });
+        }
+
+        // Track first response for SLA
+        if (!ticket.firstRespondedAt && !internal && ticket.requesterId !== userId) {
+          await tickets.update(ticketId, { firstRespondedAt: new Date() });
+        }
+
+        // Activity log
+        await manager.withRepository(this.activityRepo).save({
+          ticketId,
+          userId,
+          action: internal ? 'internal_note_added' : 'reply_added',
+          description: internal ? 'Internal note added' : 'Reply added',
+        });
+      },
+    );
 
     // Attach a resolved author so the broadcast payload carries a display name
     // (the Reply entity only stores the scalar userId). Without this, real-time
@@ -152,6 +162,7 @@ export class ReplyService {
     const where: any = { ticketId };
     if (!includeInternal) {
       where.isInternal = false;
+      where.type = Not('note');
     }
 
     return this.replyRepo.find({

@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Attachment downloads are always saved as a file, never shown in the browser, with `X-Content-Type-Options: nosniff`. Types other than PDF, GIF, JPEG, PNG, WebP and plain text are sent as `application/octet-stream`.
+- Inbound mail attachments: `image/*` and `text/*` in `allowedFileTypes` no longer cover HTML, SVG, XML, CSS and scripts, and executable extensions are always refused. Name an exact type or extension, such as `image/svg+xml`, to keep one.
+- The customer ticket JSON (list, detail, create and reply) has named fields only. Staff activity, internal fields and tickets of other customers are left out.
+- Realtime events for customers and guests carry only the fields their pages show, and changes they cannot see are not sent. A staff user with two-factor gets staff events only on a connection whose session has passed the challenge.
+- An admin can create an API token for another user only if that user holds no permission the admin lacks (with roles & permissions on). The JSON endpoint creates tokens only for the caller.
+- Only draft and scheduled newsletters can be changed, and changing a scheduled one needs `newsletters.send`.
+- A SAML sign-in completes only in the browser that started it.
+- SSO refuses an email that matches several users in different letter case when it looks them up in `userEntity`.
+- Newsletter click links redirect only to addresses the newsletter links to. New links are signed. Links in mail already sent work as long as the newsletter still contains them; others show a short page.
+- Webhooks connect to the address that was checked, without looking the host name up again.
+- Contact names are escaped in ticket and signup mail.
+- Tickets and chats cannot be assigned to someone `ticketAccess.resolveUser` does not name as staff, to an inactive agent profile or to staff who cannot see the ticket. When the same change moves the ticket, its new department counts; a macro changes the department last, and only to the last one it names. An assignee who may not have the ticket in its new department is unassigned. Without `resolveUser`, a user with no agent profile is refused only while roles & permissions are on.
+- With roles & permissions on, a macro needs the permission of each of its actions. If one action is not allowed, or its department no longer exists, the macro changes nothing.
+- A status with the closed flag set needs `ticket.close`, whatever its slug or category, and whichever field of the request names it.
+- A macro runs only for someone who can see it in the list: shared, or their own.
+- The customer knowledge base lists only published articles in its categories.
+- A reply of type `note` is internal even without `isInternal`. Guests and customers no longer see such notes, or their attachments.
+- Side conversations and ticket links can be changed only through a ticket they belong to.
+
+### Fixed
+
+- Newsletter click links keep the `&` in an address; it arrived as `&amp;`.
+- Data retention also deletes the files of deleted attachments and, with a closed ticket, the contents of its stored inbound emails. Their delivery key, Message-ID and outcome stay, so a redelivery does not open the ticket again. Files are deleted by storages with the new optional `delete(path)`, which `LocalFileAttachmentStorage` has.
+- Of two agents accepting a chat at the same moment, only one gets it.
+- Knowledge base feedback counts once per article for each signed-in user, or each client address when the request has no `req.user`, and only on published articles. `helpful` must be true or false; anything else is a 422. Votes are remembered in `escalated_sso_message_ids`. Without that table (its migration belongs to SSO) each process remembers the latest 10,000 until it restarts.
+- A chat can be transferred to a department the agent cannot see. The chat and its ticket change together or not at all.
+- A newsletter that is paused, also automatically after too many bounces, is no longer mailed. Its remaining recipients get it only if its status is set back to `sending`. Two overlapping runs no longer mail the same recipient twice.
+- A newsletter that starts sending while it is being deleted is kept.
+- A macro that assigns the ticket without moving it also writes the activity and sends `ticket.assigned`.
+- On SQLite, transactions wait for each other. Inside an open transaction of your own, creating, changing, merging or answering a ticket and starting, accepting or ending a chat fail after 5 seconds instead of joining it.
+- A newsletter gets the status `sending` together with its deliveries. It could be marked sent before they existed.
+- A ticket change whose ticket was deleted or moved out of the agent's sight in the meantime answers 404 and sends no events. One that was reassigned, moved or given another status is checked again and, if that happens twice, answers 409.
+- A ticket and its tags, custom fields and activity change together or not at all.
+- A scheduled newsletter that is turned back into a draft or rescheduled at the moment it is due is not sent.
+
+### Upgrading
+
+- Clients that read `assigneeId`, `metadata`, SLA fields, staff user IDs or `activities` from the customer JSON or from customer sockets no longer find them there. `activities` is an empty list.
+- With two-factor on, staff sockets need the session at the handshake: your session middleware on the Socket.IO engine, or Escalated's own cookie. Without it, enrolled staff get only customer events. Reconnect after the challenge.
+- If users exist whose emails differ only in letter case, merge them before they sign in through SSO.
+- An `AttachmentStorage` of your own keeps working. Add `delete(path)` if data retention should delete its files. Files of attachments deleted earlier are not found again and need a manual cleanup.
+- Behind a proxy, set Express's `trust proxy`. Otherwise all readers without `req.user` share one address and one vote per article.
+
 ## [1.2.21] - 2026-12-30
 
 ### Security

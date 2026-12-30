@@ -12,9 +12,12 @@ import {
   Inject,
   Optional,
 } from '@nestjs/common';
+import { AccessControlService } from '../../access/access-control.service';
+import { accessFeatureEnabled } from '../../access/access-features';
 import { ApiTokenService } from '../../services/api-token.service';
 import { EscalatedAdminGuard } from '../../guards/escalated-route.guard';
 import { requireUserId } from '../../config/request-user';
+import type { UserId } from '../../config/user-id-column';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../../config/escalated.config';
 import { apiTokenInput } from '../../ui/admin-people';
 import { back, inertia } from '../../ui/inertia';
@@ -37,6 +40,7 @@ export class AdminApiTokenController {
     private readonly apiTokenService: ApiTokenService,
     @Optional() private readonly ui?: UiDataService,
     @Optional() @Inject(ESCALATED_OPTIONS) private readonly options?: EscalatedModuleOptions,
+    @Optional() private readonly access?: AccessControlService,
   ) {}
 
   private screen(req: any): boolean {
@@ -68,6 +72,7 @@ export class AdminApiTokenController {
       if (!agents.some((agent) => String(agent.id) === String(input.userId))) {
         throw new UiValidationException({ user_id: 'Choose an agent for the token.' });
       }
+      await this.ensureMayActAs(req, input.userId);
       const { plainTextToken } = await this.apiTokenService.create(input);
       return back(routeUrl('escalated.admin.api-tokens.index'), {
         success: 'API token created.',
@@ -81,6 +86,28 @@ export class AdminApiTokenController {
       abilities: body.abilities,
       expiresAt: body.expiresAt ? new Date(body.expiresAt) : undefined,
     });
+  }
+
+  /**
+   * A token acts as its owner, so with roles & permissions on the owner may
+   * hold no permission the signed-in admin lacks.
+   */
+  private async ensureMayActAs(req: any, ownerId: UserId): Promise<void> {
+    if (!accessFeatureEnabled(this.options, 'roles_permissions')) return;
+    let beyond: string[] | undefined;
+    try {
+      beyond = await this.access?.permissionsBeyond(this.access.userId(req), ownerId);
+    } catch {
+      // Refused below.
+    }
+    if (!beyond) {
+      throw new UiValidationException({
+        user_id: 'The permissions of this user could not be checked.',
+      });
+    }
+    if (beyond.length) {
+      throw new UiValidationException({ user_id: 'This user has permissions you do not have.' });
+    }
   }
 
   @Post(':id/revoke')

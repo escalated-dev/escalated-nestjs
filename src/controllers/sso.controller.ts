@@ -30,7 +30,15 @@ import {
 } from '../config/escalated.config';
 import { RoleService } from '../services/role.service';
 import {
+  forgetStarted,
+  repostPage,
+  startedCookies,
+  startedInBrowser,
+} from '../services/sso-browser';
+import {
+  SAML_REQUEST_TTL,
   SsoException,
+  SsoOtherBrowserException,
   SsoService,
   type SsoIdentity,
   type SsoProvider,
@@ -79,7 +87,12 @@ export class SsoController {
     const provider = await this.sso.provider();
     if (provider === 'none') throw new NotFoundException();
     try {
-      if (provider === 'saml') return this.redirect(res, await this.sso.samlLoginUrl(req));
+      if (provider === 'saml') {
+        const { url, id } = await this.sso.samlStart(req);
+        for (const cookie of startedCookies(req, id, SAML_REQUEST_TTL, this.https(req)))
+          this.adapterHost.httpAdapter.appendHeader(res, 'Set-Cookie', cookie);
+        return this.redirect(res, url);
+      }
       if (provider === 'jwt') return this.redirect(res, await this.sso.jwtLoginUrl(req));
       if (!hasSession(req)) {
         throw new SsoException('OAuth refused: the host gives requests no session for the state.');
@@ -100,15 +113,38 @@ export class SsoController {
     this.send(res, 200, this.sso.samlMetadata(req), 'application/samlmetadata+xml');
   }
 
-  /** The IdP posts here cross-site: the signed, single-use assertion is what authenticates it. */
+  /**
+   * The IdP posts here cross-site: the signed, single-use assertion is what
+   * authenticates it. It signs in only the browser that started the request;
+   * as the cookie that says so is not sent cross-site, a response without it
+   * is posted once more from our own page.
+   */
   @Post('saml/acs')
   @HttpCode(200)
   @RequiresAccessFeature('sso')
   async samlAcs(@Req() req: any, @Res() res: any) {
     await this.require('saml');
-    return this.signIn(req, res, () =>
-      this.sso.validateSamlResponse(req, String(req.body?.SAMLResponse ?? '')),
-    );
+    const samlResponse = String(req.body?.SAMLResponse ?? '');
+    let requestId: string | undefined;
+    let identity: SsoIdentity;
+    try {
+      identity = await this.sso.validateSamlResponse(req, samlResponse, (id) => {
+        requestId = id;
+        return startedInBrowser(req, id);
+      });
+    } catch (error) {
+      if (!(error instanceof SsoOtherBrowserException) || req.body?.same_site) {
+        return this.refuse(res, error);
+      }
+      this.adapterHost.httpAdapter.setHeader(res, 'Cache-Control', 'no-store');
+      const page = repostPage(this.sso.url(req, 'escalated.sso.saml.acs'), samlResponse);
+      return this.send(res, 200, page, 'text/html; charset=utf-8');
+    }
+    if (requestId) {
+      const cookie = forgetStarted(requestId, this.https(req));
+      this.adapterHost.httpAdapter.appendHeader(res, 'Set-Cookie', cookie);
+    }
+    return this.signIn(req, res, async () => identity);
   }
 
   @Get('oauth/callback')
@@ -145,6 +181,10 @@ export class SsoController {
     await this.require('jwt');
     const token = String(req.body?.jwt ?? req.query?.jwt ?? '');
     return this.signIn(req, res, () => this.sso.validateJwt(token));
+  }
+
+  private https(req: any): boolean {
+    return this.sso.baseUrl(req).toLowerCase().startsWith('https:');
   }
 
   private async require(provider: SsoProvider): Promise<void> {
@@ -249,21 +289,34 @@ export class SsoController {
       if (!found) {
         throw new SsoException(`SSO refused: ${metadata.name} has no ${column} column.`);
       }
-      return (await source
-        .getRepository(entity)
-        .createQueryBuilder('u')
-        .where(`LOWER(u.${found.propertyPath}) = LOWER(:email)`, { email })
-        .getOne()) as SsoHostUser | null;
+      return this.onlyMatch(
+        (await source
+          .getRepository(entity)
+          .createQueryBuilder('u')
+          .where(`LOWER(u.${found.propertyPath}) = LOWER(:email)`, { email })
+          .take(2)
+          .getMany()) as unknown as SsoHostUser[],
+        email,
+      );
     }
     // A table no entity describes: the raw row.
-    const row = await source
+    const rows = await source
       .createQueryBuilder()
       .select('*')
       .from(String(entity), 'u')
       .where(`LOWER(u.${source.driver.escape(column)}) = LOWER(:email)`, { email })
-      .limit(1)
-      .getRawOne();
-    return row ?? null;
+      .limit(2)
+      .getRawMany();
+    return this.onlyMatch(rows, email);
+  }
+
+  private onlyMatch(users: SsoHostUser[], email: string): SsoHostUser | null {
+    if (users.length > 1) {
+      throw new SsoException(
+        `SSO refused: more than one user has the email [${email}] in different letter case.`,
+      );
+    }
+    return users[0] ?? null;
   }
 
   /** The host's default DataSource, or Escalated's own if only that one knows the entity. */

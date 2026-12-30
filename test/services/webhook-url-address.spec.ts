@@ -1,7 +1,10 @@
 import { lookup } from 'dns/promises';
+import http from 'http';
+import type { AddressInfo } from 'net';
 import {
   assertPublicWebhookUrl,
   isPublicAddress,
+  postToPublicUrl,
   UnsafeWebhookUrlError,
 } from '../../src/services/webhook-url-safety';
 
@@ -101,5 +104,45 @@ describe('assertPublicWebhookUrl', () => {
     await expect(assertPublicWebhookUrl('https://example.com/hook')).rejects.toBeInstanceOf(
       UnsafeWebhookUrlError,
     );
+  });
+});
+
+describe('postToPublicUrl', () => {
+  it('keeps the status of a receiver that answers but does not finish its body in time', async () => {
+    lookupMock.mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
+    const server = http.createServer((_request, response) => {
+      response.writeHead(200);
+      response.write('part');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    // Everything goes to the local server instead of the address above.
+    const request = http.request;
+    const spy = jest.spyOn(http, 'request').mockImplementation(((
+      _url: URL,
+      options: http.RequestOptions,
+      callback: (response: http.IncomingMessage) => void,
+    ) =>
+      request(
+        {
+          method: options.method,
+          headers: options.headers,
+          signal: options.signal,
+          agent: false,
+          host: '127.0.0.1',
+          port: (server.address() as AddressInfo).port,
+        },
+        callback,
+      )) as any);
+    try {
+      await expect(postToPublicUrl('http://hooks.example/', {}, '{}', 300)).resolves.toMatchObject({
+        status: 200,
+        ok: true,
+      });
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });

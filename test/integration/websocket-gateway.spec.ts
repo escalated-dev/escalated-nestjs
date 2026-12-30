@@ -5,7 +5,9 @@ import { bootEscalatedModule } from './boot-escalated-module';
 import type { EscalatedModuleOptions } from '../../src/config/escalated.config';
 import { TicketService } from '../../src/services/ticket.service';
 import { ReplyService } from '../../src/services/reply.service';
-import { Contact, Ticket } from '../../src/entities';
+import { ChatSession, Contact, Tag, Ticket, TwoFactor } from '../../src/entities';
+import { EscalatedGateway } from '../../src/gateway/escalated.gateway';
+import { SettingsService } from '../../src/services/settings.service';
 import { GuestAccessService } from '../../src/services/guest-access.service';
 
 jest.setTimeout(60000);
@@ -132,6 +134,52 @@ describe('websocket gateway authentication and scoping', () => {
     expect(guest.events).toEqual([]);
   });
 
+  it('handles joins and leaves of a connection in the order they came', async () => {
+    const ticket = await newTicket(CUSTOMER);
+    const agent = await open({ userId: AGENT });
+    for (const event of ['join:ticket', 'leave:ticket']) {
+      agent.socket.emit(event, { ticketId: ticket.id });
+    }
+    await settle();
+    const room = () => app.get(EscalatedGateway).server.in(`ticket:${ticket.id}`).fetchSockets();
+    expect(await room()).toHaveLength(0);
+    agent.socket.emit('join:ticket', { ticketId: ticket.id });
+    await settle();
+    expect(await room()).toHaveLength(1);
+  });
+
+  it('waits for an adapter that joins and leaves asynchronously', async () => {
+    const done: string[] = [];
+    const slowly = (name: string, ms: number) => async () => {
+      await settle(ms);
+      done.push(name);
+    };
+    const client = {
+      id: 'x',
+      data: {},
+      join: slowly('join', 50),
+      leave: slowly('leave', 0),
+    } as any;
+    const gateway = app.get(EscalatedGateway);
+    await Promise.all([
+      gateway.handleJoinPlugin(client, { channel: 'a' }),
+      gateway.handleLeavePlugin(client, { channel: 'a' }),
+    ]);
+    expect(done).toEqual(['join', 'leave']);
+  });
+
+  it('identifies each socket once per event', async () => {
+    const ticket = await newTicket(CUSTOMER);
+    await open({ userId: AGENT });
+    await open({ userId: CUSTOMER });
+    await settle();
+    const gateway = app.get(EscalatedGateway) as any;
+    const identified = jest.spyOn(gateway, 'socketActor');
+    await gateway.deliverScoped(undefined, 'x', { ticket });
+    expect(identified).toHaveBeenCalledTimes(2);
+    identified.mockRestore();
+  });
+
   it('lets a guest join only the ticket its token belongs to, and hides internal notes', async () => {
     const own = await newTicket(0, 'Guest ticket');
     const other = await newTicket(OTHER_CUSTOMER, 'Someone else');
@@ -185,6 +233,98 @@ describe('websocket gateway authentication and scoping', () => {
     expect(seen(agent)).toEqual(['Visible', 'Staff note']);
   });
 
+  it('sends requesters public fields and events, and agents everything', async () => {
+    const own = await newTicket(CUSTOMER, 'Fields');
+    const customer = await open({ userId: CUSTOMER });
+    const agent = await open({ userId: AGENT });
+    for (const client of [customer, agent]) client.socket.emit('join:ticket', { ticketId: own.id });
+    await settle();
+
+    await tickets.update(own.id, { assigneeId: AGENT } as any, AGENT);
+    const change = { priority: 'high', ticketType: 'task', description: 'More' };
+    await tickets.update(own.id, change as any, AGENT);
+    await replies.create(own.id, { body: 'Answer', type: 'reply' } as any, AGENT);
+    await replies.create(own.id, { body: 'Thanks', type: 'reply' } as any, CUSTOMER);
+    await settle();
+
+    const updates = customer.events.filter((e) => e.name === 'ticket:updated');
+    expect(updates).toHaveLength(1);
+    expect(updates[0].payload.changes).toEqual({
+      priority: { old: 'medium', new: 'high' },
+      ticketType: { old: 'question', new: 'task' },
+      description: { old: 'Details', new: 'More' },
+    });
+    expect(updates[0].payload.ticket).toMatchObject({ id: own.id, priority: 'high' });
+    for (const key of ['assigneeId', 'metadata', 'slaPolicyId', 'contactId'])
+      expect(updates[0].payload.ticket).not.toHaveProperty(key);
+    const seen = customer.events.filter((e) => e.name === 'ticket:reply').map((e) => e.payload);
+    expect(seen.map((p) => [p.reply.body, p.reply.userId, p.reply.author.name])).toEqual([
+      ['Answer', null, 'Support'],
+      ['Thanks', CUSTOMER, `User #${CUSTOMER}`],
+    ]);
+    expect(seen[0].reply).not.toHaveProperty('metadata');
+
+    const staff = agent.events.filter((e) => e.name === 'ticket:updated');
+    expect(staff.slice(-1)[0]!.payload.ticket.assigneeId).toBe(AGENT);
+    const staffReply = agent.events.find((e) => e.name === 'ticket:reply')!;
+    expect(staffReply.payload.reply.userId).toBe(AGENT);
+  });
+
+  it('tells requesters about tags', async () => {
+    const own = await newTicket(CUSTOMER, 'Tagged');
+    const tag = await source.getRepository(Tag).save({ name: 'Bug', slug: 'bug' });
+    const customer = await open({ userId: CUSTOMER });
+    customer.socket.emit('join:ticket', { ticketId: own.id });
+    await settle();
+    await tickets.update(own.id, { tagIds: [tag.id] } as any, AGENT);
+    await settle();
+    const [update] = customer.events.filter((e) => e.name === 'ticket:updated');
+    expect(update.payload.changes).toEqual({ tags: { added: [tag.id], removed: [] } });
+    expect(update.payload.ticket.tags).toMatchObject([{ id: tag.id, name: 'Bug' }]);
+  });
+
+  it('sends a chat visitor no staff ids', async () => {
+    const own = await newTicket(CUSTOMER, 'Chat');
+    const session = await source.getRepository(ChatSession).save({
+      ticketId: own.id,
+      visitorName: 'Vera',
+      agentId: AGENT,
+      status: 'active',
+      lastActivityAt: new Date(),
+    } as any);
+    const customer = await open({ userId: CUSTOMER });
+    const agent = await open({ userId: AGENT });
+    for (const client of [customer, agent])
+      client.socket.emit('join:chat', { sessionId: session.id });
+    await settle();
+    const gateway = app.get(EscalatedGateway);
+    gateway.handleChatAccepted({ session, agentId: AGENT });
+    gateway.handleChatEnded({ session });
+    gateway.handleChatMessage({
+      session,
+      reply: { id: 1, ticketId: own.id, userId: AGENT, body: 'Hi', type: 'reply' },
+      authorType: 'agent',
+    });
+    await settle();
+    expect(customer.events.map((e) => e.name).sort()).toEqual([
+      'chat:accepted',
+      'chat:ended',
+      'chat:message',
+    ]);
+    for (const event of customer.events) {
+      expect(event.payload).not.toHaveProperty('agentId');
+      expect(event.payload.session ?? {}).not.toHaveProperty('agentId');
+    }
+    expect(customer.events.find((e) => e.name === 'chat:message')!.payload.reply).toMatchObject({
+      body: 'Hi',
+      userId: null,
+    });
+    expect(agent.events.find((e) => e.name === 'chat:accepted')!.payload).toMatchObject({
+      agentId: AGENT,
+      session: { agentId: AGENT },
+    });
+  });
+
   it('only lets an agent join its own agent room', async () => {
     const agent = await open({ userId: AGENT });
     const customer = await open({ userId: CUSTOMER });
@@ -203,6 +343,109 @@ describe('websocket gateway authentication and scoping', () => {
         .every((e) => e.payload.ticket.guestAccessToken === undefined),
     ).toBe(true);
     await source.getRepository(Ticket).delete({ id: ticket.id });
+  });
+});
+
+describe('websocket gateway with two-factor on', () => {
+  let started: Awaited<ReturnType<typeof startApp>>;
+  let tickets: TicketService;
+  const clients: Client[] = [];
+  /** Handshakes whose session has passed the challenge, as host session middleware leaves them. */
+  let passed: string | null = null;
+  let delay = 0;
+
+  const open = async (auth: Record<string, unknown>) => {
+    const client = await connect(started.url, auth);
+    clients.push(client);
+    return client;
+  };
+
+  beforeAll(async () => {
+    started = await startApp({
+      access: { twoFactor: true },
+      twoFactor: { secret: 'test-two-factor-key' },
+      websocketAuth: async (socket: any) => {
+        if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+        if (passed) socket.request.session = { escalatedTwoFactorPassed: passed };
+        return socket.handshake.auth?.userId ?? null;
+      },
+      ticketAccess: {
+        resolveUser: async (id) => ({ id, isAgent: Number(id) === AGENT, isAdmin: false }),
+      },
+    });
+    tickets = started.moduleRef.get(TicketService);
+  });
+
+  afterEach(async () => {
+    passed = null;
+    delay = 0;
+    while (clients.length) clients.pop()!.socket.disconnect();
+    await started.source.getRepository(TwoFactor).clear();
+  });
+
+  afterAll(async () => {
+    await started?.app.close();
+  });
+
+  /** The names of the events an agent gets for a new ticket and a direct plugin broadcast. */
+  const received = async () => {
+    const agent = await open({ userId: AGENT });
+    await tickets.create({ subject: 'x', description: 'y' } as any, CUSTOMER);
+    await started.app.get(EscalatedGateway).pluginBroadcast({ userId: AGENT }, 'plugin:hello', {});
+    await settle();
+    return agent.events.map((e) => e.name).sort();
+  };
+  const enrol = () =>
+    started.source.getRepository(TwoFactor).save({
+      userId: AGENT,
+      secret: 'sealed',
+      recoveryCodes: '[]',
+      confirmedAt: new Date(),
+    } as any);
+
+  it('admits staff who are not enrolled and need not be', async () => {
+    expect(await received()).toEqual(['plugin:hello', 'ticket:created']);
+  });
+
+  it('keeps enrolled staff out until their session has passed the challenge', async () => {
+    await enrol();
+    expect(await received()).toEqual([]);
+    passed = String(AGENT);
+    expect(await received()).toEqual(['plugin:hello', 'ticket:created']);
+  });
+
+  it('lets a join wait until the session is loaded', async () => {
+    await enrol();
+    passed = String(AGENT);
+    delay = 100;
+    const agent = await open({ userId: AGENT });
+    agent.socket.emit('join:agent', { agentId: AGENT });
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    await settle();
+    started.app.get(EscalatedGateway).agentNotification(AGENT, { id: 1 } as any);
+    await settle();
+    expect(agent.events.map((e) => e.name)).toEqual(['notification.created']);
+  });
+
+  it('leaves a channel that was left again while the connection was being identified', async () => {
+    delay = 100;
+    const agent = await open({ userId: AGENT });
+    for (const channel of ['kept', 'left']) agent.socket.emit('join:plugin', { channel });
+    agent.socket.emit('leave:plugin', { channel: 'left' });
+    await settle(delay + 300);
+    const gateway = started.app.get(EscalatedGateway);
+    for (const channel of ['kept', 'left']) {
+      await gateway.pluginBroadcast({ channel }, `plugin:${channel}`, {});
+    }
+    await settle();
+    expect(agent.events.map((e) => e.name)).toEqual(['plugin:kept']);
+  });
+
+  it('keeps staff who still have to enrol out while two-factor is required', async () => {
+    const settings = started.app.get(SettingsService);
+    await settings.set('two_factor_required', '1');
+    expect(await received()).toEqual([]);
+    await settings.set('two_factor_required', '0');
   });
 });
 

@@ -22,6 +22,7 @@ import { ModuleRef } from '@nestjs/core';
 import { InjectThrottlerStorage, type ThrottlerStorage } from '@nestjs/throttler';
 import { InjectRepository } from '@nestjs/typeorm';
 import { LessThan, Repository } from 'typeorm';
+import { inTransaction } from '../services/transaction';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { AccessControlService } from '../access/access-control.service';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
@@ -302,7 +303,7 @@ export class ExtensionApiController {
           errors: { [key]: ['A string is required.'] },
         });
     const digest = hashApiToken(data.code);
-    const issued = await this.codes.manager.transaction(async (manager) => {
+    const issued = await inTransaction(this.codes.manager, async (manager) => {
       const codes = manager.getRepository(ExtensionCode),
         tokens = manager.getRepository(ApiToken);
       const claim = await codes.update({ digest, used: false }, { used: true });

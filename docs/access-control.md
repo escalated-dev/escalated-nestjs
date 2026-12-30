@@ -264,7 +264,12 @@ than the chosen one. Every refusal answers a generic 403 and logs the reason.
   validity windows hold within the clock skew; `InResponseTo` names an
   AuthnRequest issued in the last 10 minutes, consumed on use (stored in the
   database, not the session), unless IdP-initiated sign-in is allowed; and the
-  assertion ID is used once.
+  assertion ID is used once. The answer signs in only the browser that opened
+  `sso/login`, known by an HttpOnly cookie. Browsers leave that cookie off the
+  IdP's cross-site POST, so the ACS first answers with a small page that posts
+  the response again from your own site; under a CSP without inline scripts the
+  user presses Continue there. IdP-initiated sign-in has no such request and is
+  not tied to a browser.
 - **OAuth 2 / OIDC** (`simple-oauth2`): authorization code with a single-use
   `state` kept in the session and PKCE (`S256`); the code is exchanged server
   to server and the profile read from the userinfo URL. A missing or
@@ -278,7 +283,8 @@ than the chosen one. Every refusal answers a generic 403 and logs the reason.
 
 The email comes from the configured attribute or claim (SAML falls back to an
 email-shaped NameID) and is matched with `sso.findUserByEmail`, else in
-`userEntity`. An unknown email is refused unless `sso.createUsers` is on and
+`userEntity`, where an email that fits several users in different letter case
+is refused. An unknown email is refused unless `sso.createUsers` is on and
 `sso.createUser` is given.
 With roles & permissions on and `sso.syncRoles`, an asserted role naming an
 existing Escalated role slug becomes the user's role; an unknown one changes

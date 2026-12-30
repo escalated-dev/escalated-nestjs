@@ -1,5 +1,16 @@
-import { Controller, Get, Param, Query, Post, Body, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  Query,
+  Post,
+  Body,
+  Req,
+  UnprocessableEntityException,
+  UseGuards,
+} from '@nestjs/common';
 import { KnowledgeBaseService } from '../../services/knowledge-base.service';
+import { articleVoter, helpfulVote } from '../../config/request-user';
 import { EscalatedCustomerKnowledgeBaseGuard } from '../../guards/escalated-route.guard';
 
 /**
@@ -13,7 +24,7 @@ export class CustomerKnowledgeBaseController {
 
   @Get('categories')
   async listCategories() {
-    return this.kbService.findAllCategories();
+    return this.kbService.findPublicCategories();
   }
 
   @Get('articles')
@@ -32,8 +43,13 @@ export class CustomerKnowledgeBaseController {
   }
 
   @Post('articles/:id/rate')
-  async rateArticle(@Param('id') id: number, @Body('helpful') helpful: boolean) {
-    await this.kbService.rateArticle(id, helpful);
+  async rateArticle(@Param('id') id: number, @Body('helpful') helpful: unknown, @Req() req: any) {
+    const value = helpfulVote(helpful);
+    if (value === null) {
+      const message = 'The helpful field must be true or false.';
+      throw new UnprocessableEntityException({ message, errors: { helpful: [message] } });
+    }
+    await this.kbService.rateArticle(id, value, articleVoter(req));
     return { success: true };
   }
 }

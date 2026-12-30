@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { createHmac, timingSafeEqual } from 'crypto';
 import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import Handlebars from 'handlebars';
@@ -26,6 +27,8 @@ export class NewsletterRendererService {
   private readonly md = new MarkdownIt({ html: false, linkify: false });
   private readonly templateCache = new Map<string, HandlebarsTemplateDelegate>();
 
+  private static readonly LINK = /(<a\s[^>]*\bhref=)(["'])(.*?)\2/gi;
+
   private static readonly ALLOWED_SCHEMES = ['http', 'https', 'mailto', 'tel'];
 
   constructor(
@@ -33,8 +36,65 @@ export class NewsletterRendererService {
     private readonly options: EscalatedModuleOptions,
   ) {}
 
+  /**
+   * The mail for a delivery. Previews and test mails, which have no stored
+   * delivery, get direct links.
+   */
   render(delivery: NewsletterDelivery): string {
+    return this.renderWithLinks(delivery, delivery.id !== '0');
+  }
+
+  /**
+   * The page for "view in browser". Its links are direct: it shows the
+   * newsletter as it is now, and only links that were mailed are signed.
+   */
+  renderForBrowser(delivery: NewsletterDelivery): string {
+    return this.renderWithLinks(delivery, false);
+  }
+
+  /**
+   * Whether a click may be sent on to `target`: the link is signed for this
+   * delivery or, for mail sent before links were signed (or while no key is
+   * configured), the newsletter contains it.
+   */
+  isTrackedLink(delivery: NewsletterDelivery | null, target: string, signature: string): boolean {
+    if (!delivery) return false;
+    const expected = Buffer.from(this.clickSignature(delivery.tracking_token, target) ?? '');
+    const given = Buffer.from(signature);
+    if (expected.length && given.length === expected.length && timingSafeEqual(given, expected)) {
+      return true;
+    }
+    if (!delivery.newsletter || !delivery.contact) return false;
+    const html = this.renderUntracked(delivery, this.buildContext());
+    return [...html.matchAll(NewsletterRendererService.LINK)].some(
+      // Earlier mail carried the address as the HTML spells it.
+      ([, , , href]) => href === target || this.decodeEntities(href) === target,
+    );
+  }
+
+  private renderWithLinks(delivery: NewsletterDelivery, tracked: boolean): string {
     const ctx = this.buildContext();
+    const themed = this.renderUntracked(delivery, ctx);
+    if (!ctx.trackingEnabled) return themed;
+    return this.injectPixel(this.rewriteLinks(themed, delivery, ctx, tracked), delivery, ctx);
+  }
+
+  /** HMAC of the link's target, or null while the install has no key. */
+  private clickSignature(token: string, target: string): string | null {
+    const key =
+      this.options.guestAccess?.secret ||
+      process.env.ESCALATED_GUEST_ACCESS_SECRET ||
+      this.options.twoFactor?.secret ||
+      process.env.ESCALATED_TWO_FACTOR_SECRET ||
+      this.options.inbound?.replySecret;
+    if (!key) return null;
+    return createHmac('sha256', key)
+      .update(`newsletter-click|${token}|${target}`)
+      .digest('hex')
+      .slice(0, 32);
+  }
+
+  private renderUntracked(delivery: NewsletterDelivery, ctx: RenderContext): string {
     const n = delivery.newsletter;
     const contact = delivery.contact;
     const bodyMarkdown = n.body_markdown ?? n.template?.body_markdown ?? '';
@@ -43,7 +103,7 @@ export class NewsletterRendererService {
     let body = this.md.render(bodyMarkdown);
     body = this.resolveMergeFields(body, contact, delivery, ctx);
 
-    const themed = this.renderTheme(themeSlug, ctx, {
+    return this.renderTheme(themeSlug, ctx, {
       subject: n.subject,
       body,
       unsubscribe_url: this.unsubscribeUrl(delivery, ctx),
@@ -51,9 +111,6 @@ export class NewsletterRendererService {
       tracking_pixel: ctx.trackingEnabled ? this.pixelHtml(delivery, ctx) : '',
       brand: ctx.brand,
     });
-
-    if (!ctx.trackingEnabled) return themed;
-    return this.injectPixel(this.rewriteLinks(themed, delivery, ctx), delivery, ctx);
   }
 
   unsubscribeUrl(delivery: NewsletterDelivery, ctx?: RenderContext): string {
@@ -125,28 +182,45 @@ export class NewsletterRendererService {
     return '';
   }
 
-  private rewriteLinks(html: string, delivery: NewsletterDelivery, ctx: RenderContext): string {
+  /** An address out of an HTML attribute. `&amp;` last, so nothing is decoded twice. */
+  private decodeEntities(value: string): string {
+    return value
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&amp;/g, '&');
+  }
+
+  private rewriteLinks(
+    html: string,
+    delivery: NewsletterDelivery,
+    ctx: RenderContext,
+    tracked: boolean,
+  ): string {
     const unsubPrefix = this.unsubscribeUrl(delivery, ctx);
     const viewPrefix = this.viewInBrowserUrl(delivery, ctx);
-    return html.replace(
-      /(<a\s[^>]*\bhref=)(["'])(.*?)\2/gi,
-      (match, prefix, quote, href: string) => {
-        if (!href || href.startsWith('#')) return match;
-        const scheme = (href.split(':')[0] ?? '').toLowerCase();
-        if (!NewsletterRendererService.ALLOWED_SCHEMES.includes(scheme)) {
-          return `${prefix}${quote}#${quote}`;
-        }
-        if (scheme === 'mailto' || scheme === 'tel') return match;
-        if (href.startsWith(unsubPrefix) || href.startsWith(viewPrefix)) return match;
-        const encoded = Buffer.from(href, 'utf8')
-          .toString('base64')
-          .replace(/\+/g, '-')
-          .replace(/\//g, '_')
-          .replace(/=+$/, '');
-        const tracked = `${ctx.baseUrl}/escalated/n/c/${delivery.tracking_token}?u=${encoded}`;
-        return `${prefix}${quote}${tracked}${quote}`;
-      },
-    );
+    return html.replace(NewsletterRendererService.LINK, (match, prefix, quote, href: string) => {
+      if (!href || href.startsWith('#')) return match;
+      const scheme = (href.split(':')[0] ?? '').toLowerCase();
+      if (!NewsletterRendererService.ALLOWED_SCHEMES.includes(scheme)) {
+        return `${prefix}${quote}#${quote}`;
+      }
+      if (scheme === 'mailto' || scheme === 'tel') return match;
+      if (href.startsWith(unsubPrefix) || href.startsWith(viewPrefix)) return match;
+      if (!tracked) return match;
+      const target = this.decodeEntities(href);
+      const encoded = Buffer.from(target, 'utf8')
+        .toString('base64')
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
+      const signature = this.clickSignature(delivery.tracking_token, target);
+      const url =
+        `${ctx.baseUrl}/escalated/n/c/${delivery.tracking_token}?u=${encoded}` +
+        (signature ? `&amp;s=${signature}` : '');
+      return `${prefix}${quote}${url}${quote}`;
+    });
   }
 
   private pixelHtml(delivery: NewsletterDelivery, ctx: RenderContext): string {

@@ -1,17 +1,29 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { createHash } from 'crypto';
+import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { KbCategory } from '../entities/kb-category.entity';
 import { KbArticle } from '../entities/kb-article.entity';
+import { SsoMessageIdsService } from './sso-message-ids.service';
 import { containsPattern, likeContains } from './like-pattern';
+
+/** How long a reader's vote on an article is remembered. */
+const VOTE_MEMORY_SECONDS = 365 * 86_400;
+
+/** Votes remembered in the process while the table for them is missing. */
+const MAX_VOTES_IN_MEMORY = 10_000;
 
 @Injectable()
 export class KnowledgeBaseService {
+  private readonly logger = new Logger(KnowledgeBaseService.name);
+  private readonly votes = new Set<string>();
+
   constructor(
     @InjectRepository(KbCategory)
     private readonly categoryRepo: Repository<KbCategory>,
     @InjectRepository(KbArticle)
     private readonly articleRepo: Repository<KbArticle>,
+    @Optional() private readonly usedIds?: SsoMessageIdsService,
   ) {}
 
   // Categories
@@ -21,6 +33,15 @@ export class KnowledgeBaseService {
       order: { sortOrder: 'ASC' },
       relations: { articles: true },
     });
+  }
+
+  /** The same for readers: only published articles. */
+  async findPublicCategories(): Promise<KbCategory[]> {
+    const categories = await this.findAllCategories();
+    for (const category of categories) {
+      category.articles = category.articles.filter((article) => article.status === 'published');
+    }
+    return categories;
   }
 
   async findCategoryById(id: number): Promise<KbCategory> {
@@ -131,13 +152,60 @@ export class KnowledgeBaseService {
     await this.articleRepo.remove(article);
   }
 
-  async rateArticle(id: number, helpful: boolean): Promise<void> {
-    await this.findArticleById(id);
-    if (helpful) {
-      await this.articleRepo.update(id, { helpfulCount: () => 'helpfulCount + 1' });
-    } else {
-      await this.articleRepo.update(id, { notHelpfulCount: () => 'notHelpfulCount + 1' });
+  /**
+   * Counts a reader's vote on a published article. A `voter` (`user:<id>` or
+   * `ip:<address>`) counts once per article for a year; later votes are
+   * ignored.
+   */
+  async rateArticle(id: number, helpful: boolean, voter?: string): Promise<void> {
+    const article = await this.findArticleById(id);
+    if (article.status !== 'published') throw new NotFoundException('Article not found');
+    const key = createHash('sha256').update(`${article.id}|${voter}`).digest('hex');
+    if (voter && !(await this.claimVote(key))) return;
+    try {
+      await this.articleRepo.update(
+        article.id,
+        helpful
+          ? { helpfulCount: () => 'helpfulCount + 1' }
+          : { notHelpfulCount: () => 'notHelpfulCount + 1' },
+      );
+    } catch (error) {
+      // Not counted, so the reader may try again.
+      this.votes.delete(key);
+      if (voter) await this.usedIds?.consume('article_vote', key).catch(() => false);
+      throw error;
     }
+  }
+
+  /**
+   * True for a reader's first vote. Votes are kept in
+   * `escalated_sso_message_ids`; an install without SSO may not have that
+   * table, and then this process remembers the latest ones.
+   */
+  private async claimVote(key: string): Promise<boolean> {
+    if (this.votes.has(key)) return false;
+    if (this.usedIds) {
+      try {
+        const until = Math.floor(Date.now() / 1000) + VOTE_MEMORY_SECONDS;
+        if (await this.usedIds.claim('article_vote', key, until)) return true;
+        // `claim` answers false for any failed insert, not only for a second vote.
+        if (await this.usedIds.pending('article_vote', key)) return false;
+        throw new Error('the vote could not be stored');
+      } catch (error) {
+        if (!this.votes.size) {
+          this.logger.warn(
+            `Article votes are remembered only in memory, because escalated_sso_message_ids cannot be used: ${(error as Error)?.message}`,
+          );
+        }
+        // Another request with the same vote may have been here meanwhile.
+        if (this.votes.has(key)) return false;
+      }
+    }
+    if (this.votes.size >= MAX_VOTES_IN_MEMORY) {
+      this.votes.delete(this.votes.values().next().value!);
+    }
+    this.votes.add(key);
+    return true;
   }
 
   // Public endpoint for widget

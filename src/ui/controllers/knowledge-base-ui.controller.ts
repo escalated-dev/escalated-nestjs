@@ -18,7 +18,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, IsNull, Not, Repository, SelectQueryBuilder } from 'typeorm';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../../config/escalated.config';
-import { requireUserId } from '../../config/request-user';
+import { articleVoter, helpfulVote, requireUserId } from '../../config/request-user';
 import { KbArticle } from '../../entities/kb-article.entity';
 import { KbCategory } from '../../entities/kb-category.entity';
 import {
@@ -444,20 +444,14 @@ export class CustomerKnowledgeBaseUiController extends KnowledgeBaseScreens {
 
   @Post(':slug/feedback')
   @HttpCode(200)
-  async feedback(@Param('slug') slug: string, @Body() body: any) {
+  async feedback(@Param('slug') slug: string, @Body() body: any, @Req() req: any) {
     this.ensureEnabled();
     const article = await this.published(slug);
-    const helpful = body?.helpful;
-    const value =
-      helpful === true || helpful === 1 || helpful === '1' || helpful === 'true'
-        ? true
-        : helpful === false || helpful === 0 || helpful === '0' || helpful === 'false'
-          ? false
-          : null;
+    const value = helpfulVote(body?.helpful);
     if (value === null) {
       throw new UiValidationException({ helpful: 'The helpful field must be true or false.' });
     }
-    await this.kb.rateArticle(article.id, value);
+    await this.kb.rateArticle(article.id, value, articleVoter(req));
     return back(routeUrl('escalated.customer.kb.show', { slug }), {
       success: 'Thank you for your feedback!',
     });

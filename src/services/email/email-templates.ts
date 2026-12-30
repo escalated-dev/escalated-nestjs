@@ -89,7 +89,7 @@ export function renderTicketCreated(data: TicketCreatedData): RenderedEmail {
 
   const html = htmlWrap(
     lead.html +
-      `<p>${greeting(contact.name)}</p>` +
+      `<p>${escapeHtml(greeting(contact.name))}</p>` +
       `<p>Thanks for reaching out to <strong>${escape(appName)}</strong>. We've received your request and will get back to you soon.</p>` +
       `<p><strong>Reference:</strong> ${escape(ticket.referenceNumber)}<br/>` +
       `<strong>Subject:</strong> ${escape(ticket.subject)}</p>` +
@@ -122,7 +122,7 @@ export function renderReplyPosted(data: ReplyPostedData): RenderedEmail {
 
   const html = htmlWrap(
     lead.html +
-      `<p>${greeting(contact.name)}</p>` +
+      `<p>${escapeHtml(greeting(contact.name))}</p>` +
       `<p>We've posted a reply on your ticket.</p>` +
       `<blockquote style="border-left:3px solid #ddd;padding-left:12px;color:#555">${escape(reply.body).replace(/\n/g, '<br/>')}</blockquote>` +
       (portalLink ? `<p><a href="${portalLink}">View the full conversation</a></p>` : '') +
@@ -142,7 +142,7 @@ export function renderSignupInvite(data: SignupInviteData): RenderedEmail {
     `— ${appName}`;
 
   const html = htmlWrap(
-    `<p>${greeting(contact.name)}</p>` +
+    `<p>${escapeHtml(greeting(contact.name))}</p>` +
       `<p>You can create an account to track this ticket (and all future ones) from one place.</p>` +
       `<p><a href="${signupUrl}" style="background:#2563eb;color:#fff;padding:10px 20px;text-decoration:none;border-radius:6px;display:inline-block">Create your ${escape(appName)} account</a></p>` +
       `<p style="color:#888;font-size:12px">— ${escape(appName)}</p>`,

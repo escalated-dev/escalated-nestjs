@@ -113,6 +113,59 @@ describe('NewsletterRendererService', () => {
     expect(html).not.toContain('https://landing.example/page"');
   });
 
+  describe('click links', () => {
+    const body = '[Offer](https://landing.example/page?a=1&b=2)';
+    const clicked = (html: string) => {
+      const url = new URL(
+        /href="([^"]*\/escalated\/n\/c\/[^"]+)"/.exec(html)![1].replace(/&amp;/g, '&'),
+      );
+      return {
+        target: Buffer.from(url.searchParams.get('u')!, 'base64url').toString(),
+        signature: url.searchParams.get('s') ?? '',
+      };
+    };
+
+    it('signs links for the delivery, whatever happens to the newsletter later', () => {
+      const renderer = new NewsletterRendererService({
+        ...buildOptions(),
+        guestAccess: { secret: 'key' },
+      });
+      const delivery = buildDelivery({ bodyMarkdown: body });
+      const { target, signature } = clicked(renderer.render(delivery));
+      expect(target).toBe('https://landing.example/page?a=1&b=2');
+      expect(signature).toHaveLength(32);
+      delivery.newsletter.body_markdown = 'changed';
+      expect(renderer.isTrackedLink(delivery, target, signature)).toBe(true);
+      expect(renderer.isTrackedLink(delivery, target, '')).toBe(false);
+      expect(renderer.isTrackedLink(delivery, target, 'é'.repeat(32))).toBe(false);
+      expect(renderer.isTrackedLink(delivery, 'https://evil.example/', signature)).toBe(false);
+      const other = { ...delivery, tracking_token: 'other' };
+      expect(renderer.isTrackedLink(other, target, signature)).toBe(false);
+    });
+
+    it('accepts an unsigned link only when the newsletter contains it', () => {
+      const renderer = new NewsletterRendererService(buildOptions());
+      const delivery = buildDelivery({ bodyMarkdown: body });
+      const { target, signature } = clicked(renderer.render(delivery));
+      expect(signature).toBe('');
+      expect(renderer.isTrackedLink(delivery, target, '')).toBe(true);
+      expect(renderer.isTrackedLink(delivery, 'https://evil.example/', '')).toBe(false);
+      expect(renderer.isTrackedLink(null, target, '')).toBe(false);
+    });
+
+    it('gives previews, test mails and the browser page direct links', () => {
+      const renderer = new NewsletterRendererService(buildOptions());
+      const delivery = buildDelivery({ bodyMarkdown: body });
+      for (const html of [
+        renderer.renderForBrowser(delivery),
+        renderer.render({ ...delivery, id: '0' }),
+      ]) {
+        expect(html).toContain('href="https://landing.example/page?a=1&amp;b=2"');
+        expect(html).not.toContain('/escalated/n/c/');
+      }
+    });
+  });
+
   it('appends the tracking pixel before </body>', () => {
     const renderer = new NewsletterRendererService(buildOptions());
     const html = renderer.render(buildDelivery());

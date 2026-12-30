@@ -1,9 +1,12 @@
 import { Inject, Injectable, Logger, NestMiddleware, Optional } from '@nestjs/common';
 import { createHmac } from 'crypto';
+import { ServerResponse } from 'http';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
 import { resolveEmbed } from '../ui/embed';
 import { accessFeatureEnabled } from './access-features';
 import { hasSession, restoreSsoSessionUser } from './two-factor-session';
+
+const logger = new Logger('EscalatedSession');
 
 type Handler = (req: any, res: any, next: (error?: unknown) => void) => void;
 
@@ -57,9 +60,6 @@ function isEscalatedPath(req: any, options: EscalatedModuleOptions): boolean {
  */
 @Injectable()
 export class EscalatedSessionMiddleware implements NestMiddleware {
-  private readonly logger = new Logger('EscalatedSession');
-  private handler?: Handler | null;
-
   constructor(
     @Optional() @Inject(ESCALATED_OPTIONS) private readonly options: EscalatedModuleOptions = {},
   ) {}
@@ -71,46 +71,69 @@ export class EscalatedSessionMiddleware implements NestMiddleware {
       next();
     };
     if (hasSession(req)) return done();
-    const handler = this.sessionHandler();
+    const handler = sessionHandler(this.options ?? {});
     if (!handler) return done();
     handler(req, res, (error?: unknown) => (error ? next(error) : done()));
   }
+}
 
-  private sessionHandler(): Handler | null {
-    if (this.handler !== undefined) return this.handler;
-    this.handler = this.build();
-    return this.handler;
-  }
+/** One handler per configuration, so routes and sockets share its session store. */
+const handlers = new WeakMap<object, Handler | null>();
 
-  private build(): Handler | null {
-    const options = this.options ?? {};
-    if (options.session === false) return null;
-    if (!accessFeatureEnabled(options, 'two_factor') && !accessFeatureEnabled(options, 'sso')) {
-      return null;
-    }
-    let factory: (config: Record<string, unknown>) => Handler;
-    try {
-      // An optional peer: only hosts that want Escalated's own session install it.
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      factory = require('express-session');
-    } catch {
-      return null;
-    }
-    const secret = escalatedSessionSecret(options);
-    if (!secret) {
-      this.logger.warn(
-        'No session on the host and no key for one: set session.secret or ESCALATED_SESSION_SECRET (or twoFactor.secret) so Escalated can keep a session.',
-      );
-      return null;
-    }
-    const config = options.session || {};
-    return factory({
-      name: config.name ?? 'escalated.sid',
-      secret,
-      store: config.store,
-      resave: false,
-      saveUninitialized: false,
-      cookie: { httpOnly: true, sameSite: 'lax', path: '/', ...(config.cookie ?? {}) },
-    });
+function sessionHandler(options: EscalatedModuleOptions): Handler | null {
+  let handler = handlers.get(options);
+  if (handler === undefined) {
+    handler = buildSessionHandler(options);
+    handlers.set(options, handler);
   }
+  return handler;
+}
+
+/**
+ * Reads Escalated's own session into a WebSocket handshake request, which no
+ * route middleware sees. The host's session wins, as on the routes.
+ */
+export async function loadEscalatedSession(
+  request: any,
+  options: EscalatedModuleOptions,
+): Promise<void> {
+  if (!request || hasSession(request)) return;
+  const handler = sessionHandler(options);
+  if (!handler) return;
+  // Only read: the handshake is answered already, so nothing may be sent.
+  const response = new ServerResponse(request);
+  await new Promise<void>((resolve, reject) =>
+    handler(request, response, (error?: unknown) => (error ? reject(error) : resolve())),
+  );
+}
+
+function buildSessionHandler(options: EscalatedModuleOptions): Handler | null {
+  if (options.session === false) return null;
+  if (!accessFeatureEnabled(options, 'two_factor') && !accessFeatureEnabled(options, 'sso')) {
+    return null;
+  }
+  let factory: (config: Record<string, unknown>) => Handler;
+  try {
+    // An optional peer: only hosts that want Escalated's own session install it.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    factory = require('express-session');
+  } catch {
+    return null;
+  }
+  const secret = escalatedSessionSecret(options);
+  if (!secret) {
+    logger.warn(
+      'No session on the host and no key for one: set session.secret or ESCALATED_SESSION_SECRET (or twoFactor.secret) so Escalated can keep a session.',
+    );
+    return null;
+  }
+  const config = options.session || {};
+  return factory({
+    name: config.name ?? 'escalated.sid',
+    secret,
+    store: config.store,
+    resave: false,
+    saveUninitialized: false,
+    cookie: { httpOnly: true, sameSite: 'lax', path: '/', ...(config.cookie ?? {}) },
+  });
 }

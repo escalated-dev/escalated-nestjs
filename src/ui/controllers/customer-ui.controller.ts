@@ -90,11 +90,10 @@ export class CustomerUiController {
     const userId = requireUserId(req);
     const filters = customerFilters(req.query ?? {});
     return inertia('Escalated/Customer/Index', {
-      tickets: await this.data.ticketList(
+      tickets: await this.data.customerTicketList(
         { ...filters, page: req.query?.page },
         userId,
         routeUrl('escalated.customer.tickets.index'),
-        { requesterId: userId },
       ),
       filters,
     });

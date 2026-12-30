@@ -51,8 +51,17 @@ export class TicketLinkService {
     return this.linkRepo.save(data);
   }
 
-  async delete(id: number): Promise<void> {
-    const link = await this.linkRepo.findOne({ where: { id } });
+  /** With `ticketId`, only a link that ticket is an end of. */
+  async delete(id: number, ticketId?: number): Promise<void> {
+    const link = await this.linkRepo.findOne({
+      where:
+        ticketId === undefined
+          ? { id }
+          : [
+              { id, ticketId },
+              { id, linkedTicketId: ticketId },
+            ],
+    });
     if (!link) throw new NotFoundException(`Ticket link #${id} not found`);
     await this.linkRepo.remove(link);
   }

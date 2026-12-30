@@ -144,6 +144,49 @@ export function serializeTicket(
   };
 }
 
+/** A row of the customer's ticket list: no staff ids or emails, and no reply bodies. */
+export function serializeCustomerTicketRow(
+  row: ReturnType<typeof serializeTicket>,
+  requesterId: UserId,
+) {
+  const reply = row.latest_reply;
+  const ownReply = reply != null && String(reply.author_id) === String(requesterId);
+  return {
+    id: row.id,
+    reference: row.reference,
+    subject: row.subject,
+    status: row.status,
+    status_label: row.status_label,
+    status_category: row.status_category,
+    custom_status: row.custom_status,
+    priority: row.priority,
+    ticket_type: row.ticket_type,
+    department: row.department ? { name: row.department.name } : null,
+    requester_id: row.requester_id,
+    requester_name: row.requester_name,
+    requester_email: row.requester_email,
+    assignee: row.assignee ? { name: staffName(row.assignee.name) } : null,
+    tags: row.tags,
+    first_response_due_at: row.first_response_due_at,
+    resolution_due_at: row.resolution_due_at,
+    sla_first_response_breached: row.sla_first_response_breached,
+    sla_resolution_breached: row.sla_resolution_breached,
+    last_reply_at: reply?.created_at ?? row.last_reply_at,
+    last_reply_author: !reply
+      ? null
+      : ownReply
+        ? row.requester_name
+        : staffName(reply.author?.name),
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+/** `User #12`, the name of a user the directory does not know, is a staff id as well. */
+function staffName(name: string | null | undefined): string {
+  return name && !name.startsWith('User #') ? name : 'Support';
+}
+
 /** A Laravel length-aware paginator, which the list components read. */
 export function paginate<T>(
   data: T[],

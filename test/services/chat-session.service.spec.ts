@@ -48,7 +48,10 @@ describe('ChatSessionService', () => {
           useValue: {
             create: jest.fn().mockReturnValue(mockSession),
             save: jest.fn().mockResolvedValue(mockSession),
+            update: jest.fn().mockResolvedValue({ affected: 1 }),
             findOne: jest.fn().mockResolvedValue(mockSession),
+            findOneByOrFail: jest.fn().mockResolvedValue(mockSession),
+            manager: { transaction: (work: any) => work({ withRepository: (repo: any) => repo }) },
             find: jest.fn().mockResolvedValue([mockSession]),
             count: jest.fn().mockResolvedValue(1),
           },
@@ -131,16 +134,27 @@ describe('ChatSessionService', () => {
 
   describe('accept', () => {
     it('should transition to active', async () => {
-      const activeSession = { ...mockSession, status: 'active', agentId: 42 };
-      chatSessionRepo.save.mockResolvedValue(activeSession);
-
+      chatSessionRepo.findOne.mockResolvedValue({ ...mockSession });
       await service.accept(1, 42);
 
-      expect(chatSessionRepo.save).toHaveBeenCalled();
+      expect(chatSessionRepo.update).toHaveBeenCalledWith(
+        { id: 1, status: 'waiting' },
+        expect.objectContaining({ status: 'active', agentId: 42 }),
+      );
       expect(eventEmitter.emit).toHaveBeenCalledWith(
         ESCALATED_EVENTS.CHAT_ACCEPTED,
         expect.objectContaining({ agentId: 42 }),
       );
+    });
+
+    it('refuses the second of two agents accepting at once', async () => {
+      chatSessionRepo.findOne.mockResolvedValue({ ...mockSession });
+      chatSessionRepo.update.mockResolvedValue({ affected: 0 });
+
+      await expect(service.accept(1, 42)).rejects.toThrow(
+        'Chat session is not in a waiting state.',
+      );
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
     });
 
     it('should throw for non-waiting session', async () => {
@@ -190,11 +204,14 @@ describe('ChatSessionService', () => {
         status: 'ended',
         endedAt: new Date(),
       };
-      chatSessionRepo.save.mockResolvedValue(endedSession);
+      chatSessionRepo.findOneByOrFail.mockResolvedValue(endedSession);
 
       await service.end(1);
 
-      expect(chatSessionRepo.save).toHaveBeenCalled();
+      expect(chatSessionRepo.update).toHaveBeenCalledWith(1, {
+        status: 'ended',
+        endedAt: expect.any(Date),
+      });
       expect(eventEmitter.emit).toHaveBeenCalledWith(
         ESCALATED_EVENTS.CHAT_ENDED,
         expect.any(Object),

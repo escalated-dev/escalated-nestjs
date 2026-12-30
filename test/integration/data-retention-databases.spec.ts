@@ -1,4 +1,8 @@
-import { DataSource, DataSourceOptions } from 'typeorm';
+import { existsSync } from 'fs';
+import { mkdtemp, rm, writeFile } from 'fs/promises';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { DataSource, DataSourceOptions, Repository } from 'typeorm';
 import * as entities from '../../src/entities';
 import {
   Attachment,
@@ -21,6 +25,9 @@ import {
   WorkflowLog,
 } from '../../src/entities';
 import { DataRetentionService, retentionDays } from '../../src/services/data-retention.service';
+import { inTransaction } from '../../src/services/transaction';
+import { deliverInbound, inboundDeliveryKey } from '../../src/services/email/deliver-inbound';
+import { LocalFileAttachmentStorage } from '../../src/services/email/local-file-attachment-storage.service';
 import { SettingsService } from '../../src/services/settings.service';
 
 jest.setTimeout(120000);
@@ -182,8 +189,26 @@ describe.each(databases)('data retention purge on %s', (_name, options) => {
     await source.getRepository(InboundEmail).save({
       provider: 'postmark',
       matchedTicketId: expired.id,
+      createdReplyId: reply.id,
+      deliveryKey: inboundDeliveryKey('a@example.com', '<keyed@x>'),
+      parsedMessageId: '<keyed@x>',
+      parsedFrom: 'a@example.com',
+      parsedSubject: 'Private',
+      parsedInReplyTo: '<before@x>',
+      rawPayload: { body: 'Private' },
       outcome: 'reply_added',
     } as Partial<InboundEmail>);
+    await source.getRepository(InboundEmail).save({
+      // From before the delivery key.
+      provider: 'ses',
+      createdTicketId: expired.id,
+      parsedMessageId: ' <unkeyed@x>',
+      parsedFrom: 'A@Example.com ',
+      outcome: 'ticket_created',
+    } as Partial<InboundEmail>);
+    await source
+      .getRepository(InboundEmail)
+      .save({ provider: 'mailgun', outcome: 'ignored' } as Partial<InboundEmail>);
 
     expect((await retention.preview(now)).tickets).toBe(1);
     const dry = await retention.purgeExpired({ dryRun: true, now });
@@ -212,13 +237,193 @@ describe.each(databases)('data retention purge on %s', (_name, options) => {
         .countBy({ entityType: 'ticket', entityId: expired.id }),
     ).toBe(0);
     expect(await source.getRepository(WorkflowLog).count()).toBe(0);
-    expect(
-      (await source.getRepository(InboundEmail).findOneByOrFail({})).matchedTicketId,
-    ).toBeNull();
+    // Of its mail only what recognizes a redelivery stays.
+    const mail = await source.getRepository(InboundEmail).find({ order: { id: 'ASC' } });
+    expect(mail.map((row) => [row.provider, row.outcome])).toEqual([
+      ['postmark', 'reply_added'],
+      ['ses', 'ticket_created'],
+      ['mailgun', 'ignored'],
+    ]);
+    for (const row of mail.slice(0, 2)) {
+      expect(row).toMatchObject({
+        rawPayload: {},
+        parsedFrom: null,
+        parsedSubject: null,
+        parsedInReplyTo: null,
+        matchedTicketId: null,
+        createdTicketId: null,
+        createdReplyId: null,
+        deliveryKey: expect.any(String),
+      });
+    }
+    const route = jest.fn();
+    for (const messageId of ['<keyed@x>', '<unkeyed@x>']) {
+      const parsed = { from: 'a@example.com', messageId, subject: 'Private' } as any;
+      await deliverInbound(source.getRepository(InboundEmail), { route } as any, 'x', parsed, {});
+    }
+    expect(route).not.toHaveBeenCalled();
     expect(
       (await source.getRepository(Ticket).findOneByOrFail({ id: stillOpen.id })).mergedIntoTicketId,
     ).toBeNull();
   });
+
+  it('deletes the files of purged attachments through the storages that can', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'escalated-retention-'));
+    try {
+      const local = new LocalFileAttachmentStorage(join(root, 'files'));
+      // A host storage without delete, and one that fails: neither stops the purge.
+      const older = { name: 'older', put: async () => 'x' };
+      const failing = {
+        name: 'failing',
+        put: async () => 'x',
+        delete: jest.fn(async () => {
+          throw new Error('offline');
+        }),
+      };
+      const purge = new DataRetentionService(settings, source.getRepository(Ticket), {
+        inbound: {
+          imap: { attachmentStorage: older },
+          ses: { attachmentStorage: failing },
+        },
+        importAttachmentStorage: local,
+      } as any);
+      const attach = (ticketId: number, filePath: string) =>
+        source.getRepository(Attachment).save({
+          ticketId,
+          fileName: 'a.txt',
+          filePath,
+          mimeType: 'text/plain',
+          fileSize: 1,
+        } as Partial<Attachment>);
+      const store = (name: string) => local.put(name, Buffer.from('x'), 'text/plain');
+      const outside = join(root, 'outside.txt');
+      await writeFile(outside, 'x');
+
+      await settings.set('retention_closed_tickets', '5_years');
+      await settings.set('retention_attachments', '1_year');
+      const expired = await ticket(closed, ago(6 * 365));
+      const kept = await ticket(open, null);
+      const [ofTicket, shared, old, fresh] = [
+        await store('ticket.txt'),
+        await store('shared.txt'),
+        await store('old.txt'),
+        await store('fresh.txt'),
+      ];
+      await attach(expired.id, ofTicket);
+      await attach(expired.id, shared);
+      await attach(expired.id, outside);
+      await attach(kept.id, shared);
+      await attach(kept.id, fresh);
+      const { id } = await attach(kept.id, old);
+      await source.getRepository(Attachment).update(id, { createdAt: ago(2 * 365) });
+
+      await purge.purgeExpired({ now, dryRun: true });
+      expect(existsSync(ofTicket)).toBe(true);
+      const find = jest.spyOn(Repository.prototype, 'find');
+      const existsBy = jest.spyOn(Repository.prototype, 'existsBy');
+      await purge.purgeExpired({ now });
+      // One lookup for the ticket's three files, one for the old attachment.
+      const byPath = find.mock.calls.filter(([options]) => (options?.where as any)?.filePath);
+      expect(byPath).toHaveLength(2);
+      expect(existsBy).not.toHaveBeenCalled();
+      find.mockRestore();
+      existsBy.mockRestore();
+
+      expect([ofTicket, shared, old, fresh, outside].map((path) => existsSync(path))).toEqual([
+        false,
+        true,
+        false,
+        true,
+        true,
+      ]);
+      expect(failing.delete).toHaveBeenCalledWith(old);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the purge apart from a transaction that is rolled back', async () => {
+    const remove = jest.fn(async () => undefined);
+    const purge = new DataRetentionService(settings, source.getRepository(Ticket), {
+      importAttachmentStorage: { name: 'spy', put: async () => 'x', delete: remove },
+    } as any);
+    await settings.set('retention_attachments', '1_year');
+    const attachments = source.getRepository(Attachment);
+    const { id } = await attachments.save({
+      ticketId: (await ticket(open, null)).id,
+      fileName: 'a.txt',
+      filePath: 'rolled-back.txt',
+      mimeType: 'text/plain',
+      fileSize: 1,
+    } as Partial<Attachment>);
+    await attachments.update(id, { createdAt: ago(2 * 365) });
+
+    const other = inTransaction(source.manager, async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      throw new Error('rolled back');
+    }).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await purge.purgeExpired({ now });
+    await other;
+    expect(remove).toHaveBeenCalledWith('rolled-back.txt');
+    expect(await attachments.existsBy({ id })).toBe(false);
+  });
+
+  it('purges by what is committed, not by a change that is rolled back', async () => {
+    const remove = jest.fn(async () => undefined);
+    const purge = new DataRetentionService(settings, source.getRepository(Ticket), {
+      importAttachmentStorage: { name: 'spy', put: async () => 'x', delete: remove },
+    } as any);
+    await settings.set('retention_attachments', '1_year');
+    const { id } = await source.getRepository(Attachment).save({
+      ticketId: (await ticket(open, null)).id,
+      fileName: 'b.txt',
+      filePath: 'fresh.txt',
+      mimeType: 'text/plain',
+      fileSize: 1,
+    } as Partial<Attachment>);
+    const other = inTransaction(source.manager, async (manager) => {
+      await manager.update(Attachment, id, { createdAt: ago(2 * 365) });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      throw new Error('rolled back');
+    }).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await purge.purgeExpired({ now });
+    await other;
+    expect(remove).not.toHaveBeenCalledWith('fresh.txt');
+    expect(await source.getRepository(Attachment).existsBy({ id })).toBe(true);
+  });
+
+  it.each(['retention_attachments', 'retention_closed_tickets'])(
+    'does not purge by a %s that is rolled back',
+    async (key) => {
+      const purge = new DataRetentionService(settings, source.getRepository(Ticket));
+      await settings.set('retention_attachments', 'never');
+      await settings.set('retention_closed_tickets', 'never');
+      const owner = await ticket(closed, ago(2 * 365));
+      const attachments = source.getRepository(Attachment);
+      const { id } = await attachments.save({
+        ticketId: owner.id,
+        fileName: 'c.txt',
+        filePath: 'kept.txt',
+        mimeType: 'text/plain',
+        fileSize: 1,
+      } as Partial<Attachment>);
+      await attachments.update(id, { createdAt: ago(2 * 365) });
+      const other = inTransaction(source.manager, async (manager) => {
+        await manager.update(EscalatedSettings, { key }, { value: '1_year' });
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        throw new Error('rolled back');
+      }).catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await purge.purgeExpired({ now });
+      await other;
+      expect(await attachments.existsBy({ id })).toBe(true);
+      expect(await source.getRepository(Ticket).existsBy({ id: owner.id })).toBe(true);
+      await attachments.delete(id);
+      await source.getRepository(Ticket).delete(owner.id);
+    },
+  );
 
   it('deletes attachments, audit logs and expired guest codes past their cutoffs', async () => {
     await settings.set('retention_attachments', '1_year');

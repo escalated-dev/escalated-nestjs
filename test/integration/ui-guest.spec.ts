@@ -192,6 +192,9 @@ describe('guest screens (ui.enabled)', () => {
       type: 'note',
       isInternal: true,
     });
+    await source
+      .getRepository(Reply)
+      .save({ ticketId: ticket.id, userId: AGENT, body: 'Internal only', type: 'note' });
 
     const shown = await guestPage(location);
     const bodies = shown.props.ticket.replies.map((r: any) => [r.body, r.author.name]);

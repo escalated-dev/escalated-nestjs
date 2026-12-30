@@ -20,6 +20,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { MailerService } from '@nestjs-modules/mailer';
 import { randomBytes } from 'crypto';
 import { In, Repository } from 'typeorm';
+import { inTransaction } from '../../services/transaction';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../../config/escalated.config';
 import { Contact } from '../../entities/contact.entity';
 import {
@@ -116,12 +117,16 @@ export class AdminNewsletterController {
       }
     }
 
-    const newsletter = await this.newsletters.save(
-      this.newsletters.create({ ...data, created_by: userIdFromRequest(req), sent_by: null }),
-    );
-    if (data.status === 'sending') {
-      await this.planner.plan(newsletter);
-    }
+    // One transaction, so nobody sees it sending without its deliveries.
+    const newsletter = await inTransaction(this.newsletters.manager, async (manager) => {
+      const saved = await manager
+        .withRepository(this.newsletters)
+        .save(
+          this.newsletters.create({ ...data, created_by: userIdFromRequest(req), sent_by: null }),
+        );
+      if (data.status === 'sending') await this.planner.plan(saved, {}, {}, manager);
+      return saved;
+    });
     return redirect(`/admin/newsletters/${newsletter.id}`);
   }
 
@@ -208,9 +213,7 @@ export class AdminNewsletterController {
   async edit(@Req() req: any, @Param('newsletter', ParseIntPipe) newsletterId: number) {
     await this.permissions.require(req, 'newsletters.manage');
     const newsletter = await this.findNewsletter(newsletterId);
-    if (!['draft', 'scheduled'].includes(newsletter.status)) {
-      abort422('Only drafts and scheduled newsletters can be edited');
-    }
+    this.requireEditable(newsletter);
     return inertia('Escalated/Admin/Newsletters/Edit', {
       ...(await this.composeProps()),
       newsletter,
@@ -225,13 +228,27 @@ export class AdminNewsletterController {
   ) {
     await this.permissions.require(req, 'newsletters.manage');
     const newsletter = await this.findNewsletter(newsletterId);
+    this.requireEditable(newsletter);
     const data = await this.validateForm(body);
-    if (['scheduled', 'sending'].includes(data.status)) {
+    // A scheduled newsletter goes out as it stands, so changing one is as good
+    // as sending it.
+    if (newsletter.status !== 'draft' || ['scheduled', 'sending'].includes(data.status)) {
       await this.permissions.require(req, 'newsletters.send');
     }
-    await this.newsletters.update(newsletter.id, data);
-    if (data.status === 'sending') {
-      await this.planner.plan({ ...newsletter, ...data });
+    // Only while it still has the status checked above: it may have been
+    // scheduled or started sending since.
+    const unchanged = { id: newsletter.id, status: newsletter.status };
+    const saved =
+      data.status === 'sending'
+        ? await this.planner.plan(newsletter, unchanged, data)
+        : await inTransaction(
+            this.newsletters.manager,
+            async (manager) =>
+              (await manager.withRepository(this.newsletters).update(unchanged, data)).affected !==
+              0,
+          );
+    if (!saved) {
+      abort422('This newsletter was changed in the meantime. Reload it and try again.');
     }
     return redirect(`/admin/newsletters/${newsletter.id}`);
   }
@@ -243,8 +260,18 @@ export class AdminNewsletterController {
     if (newsletter.status !== 'draft') {
       abort422('Only drafts can be deleted');
     }
-    await this.newsletters.delete(newsletter.id);
+    // Sending may have started since it was read.
+    const { affected } = await inTransaction(this.newsletters.manager, (manager) =>
+      manager.withRepository(this.newsletters).delete({ id: newsletter.id, status: 'draft' }),
+    );
+    if (affected === 0) abort422('Only drafts can be deleted');
     return redirect('/admin/newsletters');
+  }
+
+  private requireEditable(newsletter: Newsletter): void {
+    if (!['draft', 'scheduled'].includes(newsletter.status)) {
+      abort422('Only drafts and scheduled newsletters can be edited');
+    }
   }
 
   private async composeProps(): Promise<Record<string, unknown>> {

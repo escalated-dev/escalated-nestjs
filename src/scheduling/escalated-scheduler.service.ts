@@ -172,11 +172,15 @@ export class EscalatedSchedulerService {
 
     this.newsletterTickRunning = true;
     try {
-      const due = await this.newsletterRepo.find({
-        where: { status: 'scheduled', scheduled_at: LessThanOrEqual(new Date()) },
-      });
+      const isDue = { status: 'scheduled' as const, scheduled_at: LessThanOrEqual(new Date()) };
+      const due = await this.newsletterRepo.find({ where: isDue });
       for (const newsletter of due) {
-        await this.newsletterPlanner.plan(newsletter);
+        // Only while it is still due: it may have been turned back into a draft,
+        // rescheduled or taken by another instance since it was selected.
+        // One that fails stays due and does not hold up the others.
+        await this.newsletterPlanner
+          .plan(newsletter, isDue)
+          .catch((error) => this.logger.error(`Error starting newsletter ${newsletter.id}`, error));
       }
       await this.newsletterDispatcher.dispatchBatch();
     } catch (error) {

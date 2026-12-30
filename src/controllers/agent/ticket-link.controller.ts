@@ -36,7 +36,10 @@ export class AgentTicketLinkController {
 
   @Delete(':id')
   @HttpCode(204)
-  async delete(@Param('id', ParseIntPipe) id: number) {
-    await this.ticketLinkService.delete(id);
+  async delete(
+    @Param('ticketId', ParseIntPipe) ticketId: number,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    await this.ticketLinkService.delete(id, ticketId);
   }
 }

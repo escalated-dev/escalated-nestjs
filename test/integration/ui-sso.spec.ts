@@ -319,6 +319,26 @@ describe('SSO switched on', () => {
         inResponseTo: requestId,
       });
 
+    it('signs in only the browser that started the sign-in', async () => {
+      await configureSaml();
+      const attacker = new Browser(w.base);
+      const xml = signedResponse(await start(attacker), { email: 'alice@example.test' });
+      const victim = new Browser(w.base);
+
+      // No cookie on the cross-site POST: our own page posts it again.
+      const first = await post(victim, xml);
+      expect(first.status).toBe(200);
+      const page = await first.text();
+      expect(page).toContain(`action="${sp.acs}"`);
+      expect(page).toContain(`value="${b64(xml)}"`);
+      const again = { form: { SAMLResponse: b64(xml), same_site: '1' } };
+      expect((await victim.fetch('/escalated/sso/saml/acs', again)).status).toBe(403);
+      expect(w.host.signedIn).toEqual([]);
+
+      expect((await attacker.fetch('/escalated/sso/saml/acs', again)).status).toBe(302);
+      expect(w.host.signedIn).toEqual([501]);
+    });
+
     it('signs in the matched user with a correctly signed response for the pending request', async () => {
       await configureSaml();
       const b = new Browser(w.base);

@@ -45,20 +45,27 @@ describe('Newsletter engine services', () => {
   describe('NewsletterDispatcherService', () => {
     function buildDispatcher(rows: any[], options: any = {}) {
       const newsletter = { id: 1, status: 'sending', sent_at: null, summary_sent: 0 };
+      const query: any = { select: () => query, where: () => query, getQuery: () => '' };
       const newsletters = {
+        createQueryBuilder: () => query,
+        manager: {
+          transaction: (work: any) => work({ withRepository: (repository: any) => repository }),
+        },
         find: jest.fn(async (opts?: any) =>
           opts?.where?.status === 'sending' && newsletter.status === 'sending' ? [newsletter] : [],
         ),
         update: jest.fn(async (criteria: any, patch: any) => {
-          if (criteria === 1 || criteria?.id === 1) Object.assign(newsletter, patch);
+          const open = rows.some((row) => ['pending', 'queued'].includes(row.status));
+          if (patch.status === 'sent' ? !open : criteria === 1) Object.assign(newsletter, patch);
         }),
         increment: jest.fn(async (_criteria: any, field: string, amount: number) => {
           newsletter[field] += amount;
         }),
       };
       const deliveries = {
+        createQueryBuilder: () => query,
         find: jest.fn(async (opts?: any) => {
-          if (Array.isArray(opts?.where) && opts.where.some((w: any) => w.status === 'pending')) {
+          if (opts?.where?.status === 'pending') {
             return rows
               .filter(
                 (row) =>
@@ -82,11 +89,13 @@ describe('Newsletter engine services', () => {
         ),
         update: jest.fn(async (criteria: any, patch: any) => {
           const ids = idsFromCriteria(criteria);
-          for (const row of rows) {
-            if (ids.includes(row.id) || (criteria.status && row.status === criteria.status)) {
-              Object.assign(row, patch);
-            }
-          }
+          const matching = rows.filter(
+            (row) =>
+              (!ids.length || ids.includes(row.id)) &&
+              (!criteria.status || row.status === criteria.status),
+          );
+          for (const row of matching) Object.assign(row, patch);
+          return { affected: matching.length };
         }),
         count: jest.fn(async (opts: any) => {
           const where = Array.isArray(opts.where) ? opts.where : [opts.where];
@@ -194,7 +203,10 @@ describe('Newsletter engine services', () => {
     ) {
       const inserted: any[] = [];
       const newsletters = {
-        update: jest.fn(),
+        update: jest.fn(async () => ({ affected: 1 })),
+        manager: {
+          transaction: (work: any) => work({ withRepository: (repository: any) => repository }),
+        },
         createQueryBuilder: jest.fn(() => ({
           leftJoinAndSelect: jest.fn().mockReturnThis(),
           where: jest.fn().mockReturnThis(),

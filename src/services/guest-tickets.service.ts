@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, UnprocessableEntityException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Not, Repository } from 'typeorm';
 import { Ticket } from '../entities/ticket.entity';
 import { Contact } from '../entities/contact.entity';
 import { Reply } from '../entities/reply.entity';
@@ -107,7 +107,7 @@ export class GuestTicketsService {
       relations: { status: true, department: true },
     });
     const latest = await this.replies.find({
-      where: { ticketId: ticket.id, isInternal: false },
+      where: { ticketId: ticket.id, isInternal: false, type: Not('note') },
       order: { createdAt: 'DESC', id: 'DESC' },
       take: 20,
     });

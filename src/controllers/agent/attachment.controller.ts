@@ -21,6 +21,32 @@ import {
 import { TicketAccess } from '../../config/ticket-access';
 import { requireUserId } from '../../config/request-user';
 
+/** Types sent as themselves. The stored type is the sender's claim, so the rest are plain bytes. */
+const SAFE_TYPES = new Set([
+  'application/pdf',
+  'image/gif',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'text/plain',
+]);
+
+function encodeRFC5987(value: string): string {
+  // Through UTF-8, so a name cut inside an emoji cannot make this throw.
+  return encodeURIComponent(Buffer.from(value).toString()).replace(
+    /['()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+}
+
+function responseContentType(mimeType: string | null | undefined): string {
+  const type = String(mimeType ?? '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  return SAFE_TYPES.has(type) ? type : 'application/octet-stream';
+}
+
 @UseGuards(EscalatedAgentOrCustomerGuard)
 @Controller('escalated/attachments')
 export class AttachmentController {
@@ -40,8 +66,9 @@ export class AttachmentController {
     }
 
     res.set({
-      'Content-Type': attachment.mimeType,
-      'Content-Disposition': `inline; filename="${this.safeHeaderFilename(attachment.fileName)}"`,
+      'Content-Type': responseContentType(attachment.mimeType),
+      'Content-Disposition': this.contentDisposition(attachment.fileName),
+      'X-Content-Type-Options': 'nosniff',
     });
 
     return res.sendFile(filePath);
@@ -83,8 +110,18 @@ export class AttachmentController {
     return resolved;
   }
 
+  /** Always a download: an ASCII name, and the UTF-8 one when it differs. */
+  private contentDisposition(fileName: string): string {
+    const name = this.safeHeaderFilename(fileName);
+    const ascii = name.replace(/[^\x20-\x7e]/g, '_');
+    const utf8 = ascii === name ? '' : `; filename*=UTF-8''${encodeRFC5987(name)}`;
+    return `attachment; filename="${ascii}"${utf8}`;
+  }
+
   private safeHeaderFilename(fileName: string): string {
-    const clean = basename(fileName.replace(/[\r\n"]/g, '').replace(/\\/g, '/')).trim();
+    const clean = basename(
+      fileName.replace(/[\u0000-\u001f\u007f"]/g, '').replace(/\\/g, '/'),
+    ).trim();
     return clean || 'attachment';
   }
 }

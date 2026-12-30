@@ -51,6 +51,10 @@ describe('TicketService', () => {
             save: jest.fn().mockResolvedValue(mockTicket),
             findOne: jest.fn().mockResolvedValue(mockTicket),
             update: jest.fn().mockResolvedValue({ affected: 1 }),
+            existsBy: jest.fn().mockResolvedValue(true),
+            manager: {
+              transaction: (work: any) => work({ withRepository: (repository: any) => repository }),
+            },
             remove: jest.fn().mockResolvedValue(mockTicket),
             createQueryBuilder: jest.fn().mockReturnValue({
               leftJoinAndSelect: jest.fn().mockReturnThis(),

@@ -5,7 +5,7 @@ import {
   statusCategory,
 } from '../entities/status-category';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Brackets, In, Repository, SelectQueryBuilder } from 'typeorm';
+import { Brackets, In, Not, Repository, SelectQueryBuilder } from 'typeorm';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
 import { comparableUserId, userIdColumnType, type UserId } from '../config/user-id-column';
 import { TicketAccess } from '../config/ticket-access';
@@ -50,6 +50,7 @@ import {
   paginate,
   serializeActivity,
   serializeReply,
+  serializeCustomerTicketRow,
   serializeTicket,
   type UserDirectory,
 } from './serializers';
@@ -178,7 +179,7 @@ export class UiDataService {
     const latest = new Map<number, Reply>();
     if (rows.length) {
       const replies = await this.replies.find({
-        where: { ticketId: In(rows.map((t) => t.id)), isInternal: false },
+        where: { ticketId: In(rows.map((t) => t.id)), isInternal: false, type: Not('note') },
         order: { createdAt: 'DESC', id: 'DESC' },
       });
       for (const reply of replies)
@@ -311,6 +312,15 @@ export class UiDataService {
     const serialized = await this.serializeTickets(rows);
     if (decorate) await decorate(rows, serialized);
     return paginate(serialized, total, page, perPage, path, filters);
+  }
+
+  /**
+   * The customer's own ticket list, with the fields its page shows, as
+   * Laravel's `CustomerTicketPayload::listItem`.
+   */
+  async customerTicketList(filters: Record<string, any>, userId: UserId, path: string) {
+    const list = await this.ticketList(filters, userId, path, { requesterId: userId });
+    return { ...list, data: list.data.map((row) => serializeCustomerTicketRow(row, userId)) };
   }
 
   /**

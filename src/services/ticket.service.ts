@@ -1,19 +1,29 @@
-import { Injectable, NotFoundException, BadRequestException, Optional } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ConflictException,
+  Optional,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
+import { EntityManager, Repository, In, IsNull, Not } from 'typeorm';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { v4 as uuidv4 } from 'uuid';
 import { TicketSubjectService, TicketSubjectSyncItem } from './ticket-subject.service';
 import {
   AccountIdentity,
   TicketAccess,
+  UnknownUserError,
   accountIdentity,
   caseSensitiveEquals,
 } from '../config/ticket-access';
 import { SlaService } from './sla.service';
 import { comparableUserId, type UserId } from '../config/user-id-column';
+import { accessFeatureEnabled } from '../access/access-features';
 import { Ticket } from '../entities/ticket.entity';
+import type { InboundRouteResult } from './email/inbound-router.service';
 import { saveInboundWrite } from './email/inbound-write';
+import { inTransaction } from './transaction';
 import { TicketStatus } from '../entities/ticket-status.entity';
 import {
   pickDefaultStatus,
@@ -48,6 +58,9 @@ import {
   TicketTagRemovedEvent,
 } from '../events/escalated.events';
 import { lifecycleEvent } from '../events/ticket-lifecycle';
+
+/** The ticket was reassigned or moved while a change to it was checked. */
+class TicketChangedError extends Error {}
 
 @Injectable()
 export class TicketService {
@@ -103,6 +116,7 @@ export class TicketService {
         .addSelect('MAX(reply.createdAt)', 'createdAt')
         .where('reply.ticketId IN (:...ticketIds)', { ticketIds })
         .andWhere('reply.isInternal = :isInternal', { isInternal: false })
+        .andWhere('reply.type <> :note', { note: 'note' })
         .groupBy('reply.ticketId')
         .getRawMany();
 
@@ -112,7 +126,7 @@ export class TicketService {
       // Fetch the actual reply rows for the max timestamps
       for (const lr of lastReplies) {
         const reply = await this.replyRepo.findOne({
-          where: { ticketId: lr.ticketId, isInternal: false },
+          where: { ticketId: lr.ticketId, isInternal: false, type: Not('note') },
           order: { createdAt: 'DESC' },
           select: { id: true, ticketId: true, userId: true, createdAt: true },
         });
@@ -240,31 +254,28 @@ export class TicketService {
       ticket.accountType = account.type;
       ticket.accountId = account.id;
     }
-    const saved = await saveInboundWrite(this.ticketRepo, ticket, (record) => ({
+    if (dto.tagIds?.length) ticket.tags = await this.tagRepo.findBy({ id: In(dto.tagIds) });
+    const receipt = (record: Ticket): InboundRouteResult => ({
       outcome: 'ticket_created',
       createdTicketId: record.id,
-    }));
+    });
+    const saved = await saveInboundWrite(
+      this.ticketRepo,
+      ticket,
+      receipt,
+      async (manager, { id }) => {
+        await this.writeCustomFields(id, dto, customValues, manager);
+        await manager.withRepository(this.activityRepo).save({
+          ticketId: id,
+          userId: requesterId,
+          action: 'created',
+          description: 'Ticket created',
+        });
+      },
+    );
     for (const subject of context?.subjects ?? [])
       await this.subjects?.attach(saved, subject.subjectType, subject.subjectId, subject.role);
     if (this.access?.options.targetedSlas) await this.sla?.applyToTicket(saved);
-
-    // Handle tags
-    if (dto.tagIds?.length) {
-      const tags = await this.tagRepo.findBy({ id: In(dto.tagIds) });
-      saved.tags = tags;
-      await this.ticketRepo.save(saved);
-    }
-
-    // Handle custom fields
-    await this.writeCustomFields(saved.id, dto, customValues);
-
-    // Activity log
-    await this.activityRepo.save({
-      ticketId: saved.id,
-      userId: requesterId,
-      action: 'created',
-      description: 'Ticket created',
-    });
 
     this.eventEmitter.emit(
       ESCALATED_EVENTS.TICKET_CREATED,
@@ -368,21 +379,113 @@ export class TicketService {
     return { data, total };
   }
 
-  async update(id: number, dto: UpdateTicketDto, userId: UserId): Promise<Ticket> {
+  /**
+   * Whether the ticket may be assigned to the user: staff, by
+   * `ticketAccess.resolveUser` or else their agent profile, who can see the
+   * ticket. `actorId`, already admitted as staff, may take it themselves.
+   * A user without a profile is refused only while roles & permissions are on,
+   * when they hold no permission: hosts need not give every agent a profile.
+   * An inactive profile always refuses. For a ticket about to move, pass the
+   * department it moves to. A failing `resolveUser` also refuses, or with
+   * `strict` throws.
+   */
+  async canTake(
+    ticket: Pick<Ticket, 'id'>,
+    agentId: UserId,
+    actorId?: UserId,
+    departmentId?: number | null,
+    strict = false,
+  ): Promise<boolean> {
+    const [profile] = await this.agentProfileRepo.find({
+      where: { userId: comparableUserId(agentId) },
+      take: 1,
+    });
+    if (profile?.isActive === false) return false;
+    if (this.access?.enabled() && !(await this.access.allowsAgent(agentId, ticket, departmentId))) {
+      return false;
+    }
+    if (actorId != null && String(actorId) === String(agentId)) return true;
+    if (this.access?.options.ticketAccess?.resolveUser) {
+      const user = await this.access.resolveUser(agentId).catch((error) => {
+        if (strict && !(error instanceof UnknownUserError)) throw error;
+        return null;
+      });
+      return !!user && (user.isAgent || user.isAdmin);
+    }
+    return !!profile || !accessFeatureEnabled(this.access?.options, 'roles_permissions');
+  }
+
+  /**
+   * Changes a ticket in one transaction, before the ticket's own row with what
+   * `alongside` writes (it gets the assignee that will be set); events go out once it is committed. The checks read the
+   * ticket first, so the write is only for the assignee and department they saw.
+   */
+  async update(
+    id: number,
+    dto: UpdateTicketDto,
+    userId: UserId,
+    alongside?: (manager: EntityManager, assigneeId?: UserId | null) => Promise<unknown>,
+  ): Promise<Ticket> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await this.tryUpdate(id, { ...dto } as UpdateTicketDto, userId, alongside);
+      } catch (error) {
+        if (!(error instanceof TicketChangedError)) throw error;
+      }
+    }
+    throw new ConflictException('This ticket was changed in the meantime. Try again.');
+  }
+
+  private async tryUpdate(
+    id: number,
+    dto: UpdateTicketDto,
+    userId: UserId,
+    alongside?: (manager: EntityManager, assigneeId?: UserId | null) => Promise<unknown>,
+  ): Promise<Ticket> {
     const ticket = await this.findById(id);
+    const present = String(ticket.assigneeId ?? '');
+    const wanted = dto.assigneeId === undefined ? present : String(dto.assigneeId ?? '');
+    const moves =
+      dto.departmentId !== undefined &&
+      (dto.departmentId ?? null) !== (ticket.departmentId ?? null);
+    if (
+      wanted !== '' &&
+      (wanted !== present || moves) &&
+      !(await this.canTake(
+        ticket,
+        dto.assigneeId ?? ticket.assigneeId,
+        userId,
+        dto.departmentId,
+        true,
+      ))
+    ) {
+      if (wanted !== present) {
+        throw new BadRequestException('That user cannot be assigned this ticket.');
+      }
+      // The move stands; an assignee who may not have the ticket there loses it.
+      dto = { ...dto, assigneeId: null } as unknown as UpdateTicketDto;
+    }
     // Checked before anything is written; omitting them changes nothing.
     const customValues = await this.checkCustomFields(dto, false);
     const changes: Record<string, any> = {};
+    // Written with the ticket's own row.
+    const activities: Array<Partial<TicketActivity>> = [];
     // Events announced once the update is written, with the updated ticket.
     const pending: Array<(fresh: Ticket) => [string, object] | null> = [];
 
     if (dto.subject !== undefined && dto.subject !== ticket.subject) {
       changes.subject = { old: ticket.subject, new: dto.subject };
     }
+    if (dto.description !== undefined && dto.description !== ticket.description) {
+      changes.description = { old: ticket.description, new: dto.description };
+    }
+    if (dto.ticketType !== undefined && dto.ticketType !== ticket.ticketType) {
+      changes.ticketType = { old: ticket.ticketType, new: dto.ticketType };
+    }
 
     if (dto.priority !== undefined && dto.priority !== ticket.priority) {
       changes.priority = { old: ticket.priority, new: dto.priority };
-      await this.activityRepo.save({
+      activities.push({
         ticketId: id,
         userId,
         action: 'priority_changed',
@@ -398,14 +501,11 @@ export class TicketService {
       ]);
     }
 
-    if (
-      dto.departmentId !== undefined &&
-      (dto.departmentId ?? null) !== (ticket.departmentId ?? null)
-    ) {
+    if (moves) {
       const previousDepartmentId = ticket.departmentId ?? null;
       const newDepartmentId = dto.departmentId ?? null;
       changes.departmentId = { old: previousDepartmentId, new: newDepartmentId };
-      await this.activityRepo.save({
+      activities.push({
         ticketId: id,
         userId,
         action: 'department_changed',
@@ -432,7 +532,7 @@ export class TicketService {
       // SLA. Leaving it for an open status (a reopen) clears both stamps.
       stamps = solvedTimestamps(ticket, newStatus);
 
-      await this.activityRepo.save({
+      activities.push({
         ticketId: id,
         userId,
         action: 'status_changed',
@@ -456,13 +556,13 @@ export class TicketService {
     }
 
     // Handle assignment change
-    if (dto.assigneeId !== undefined && dto.assigneeId !== ticket.assigneeId) {
+    if (dto.assigneeId === '') (dto as any).assigneeId = null;
+    if (dto.assigneeId !== undefined && String(dto.assigneeId ?? '') !== present) {
       const previousAssigneeId = ticket.assigneeId;
-      const unassigning = dto.assigneeId === null || dto.assigneeId === '';
-      if (unassigning) (dto as any).assigneeId = null;
+      const unassigning = dto.assigneeId === null;
       changes.assigneeId = { old: previousAssigneeId, new: dto.assigneeId };
 
-      await this.activityRepo.save({
+      activities.push({
         ticketId: id,
         userId,
         action: unassigning ? 'unassigned' : 'assigned',
@@ -496,7 +596,7 @@ export class TicketService {
       }
       (dto as any).snoozedUntil = snoozedUntil;
 
-      await this.activityRepo.save({
+      activities.push({
         ticketId: id,
         userId,
         action: 'snoozed',
@@ -506,13 +606,12 @@ export class TicketService {
     }
 
     // Handle tags
+    let tags: Tag[] | undefined;
     if (dto.tagIds) {
-      const tags = await this.tagRepo.findBy({ id: In(dto.tagIds) });
+      tags = await this.tagRepo.findBy({ id: In(dto.tagIds) });
       const before = ticket.tags ?? [];
       const added = tags.filter((tag) => !before.some((old) => old.id === tag.id));
-      const removed = before.filter((old) => !tags.some((tag) => tag.id === old.id));
-      ticket.tags = tags;
-      await this.ticketRepo.save(ticket);
+      const removed = before.filter((old) => !tags!.some((tag) => tag.id === old.id));
       if (added.length || removed.length) {
         changes.tags = { added: added.map((t) => t.id), removed: removed.map((t) => t.id) };
       }
@@ -529,9 +628,6 @@ export class TicketService {
         ]);
       }
     }
-
-    // Handle custom fields
-    await this.writeCustomFields(id, dto, customValues);
 
     // Apply basic field updates
     const updateData: any = {};
@@ -553,12 +649,35 @@ export class TicketService {
     if ((dto as any).snoozedUntil !== undefined)
       updateData.snoozedUntil = (dto as any).snoozedUntil;
 
-    if (Object.keys(updateData).length > 0) {
-      await this.ticketRepo.update(id, updateData);
+    const checked = {
+      id,
+      assigneeId: ticket.assigneeId ?? IsNull(),
+      departmentId: ticket.departmentId ?? IsNull(),
+      statusId: ticket.statusId ?? IsNull(),
+    };
+    const custom = this.customFields ? customValues?.length : dto.customFields;
+    if (alongside || tags || custom || Object.keys(updateData).length) {
+      await inTransaction(this.ticketRepo.manager, async (manager) => {
+        const tickets = manager.withRepository(this.ticketRepo);
+        await alongside?.(manager, dto.assigneeId);
+        // Also when only tags or custom fields change: this locks the row.
+        const { affected } = await tickets.update(checked, {
+          updatedAt: new Date(),
+          ...updateData,
+        });
+        if (affected === 0) throw new TicketChangedError();
+        // This may have taken the ticket out of the caller's sight.
+        await this.unscoped(async () => {
+          if (tags) await tickets.save({ id, tags });
+          await this.writeCustomFields(id, dto, customValues, manager);
+          const activity = manager.withRepository(this.activityRepo);
+          for (const entry of activities) await activity.save(entry);
+        });
+      });
     }
 
     // Every event carries the ticket as written, not the copy read before the change.
-    const fresh = await this.findById(id);
+    const fresh = await this.unscoped(() => this.findById(id));
     for (const build of pending) {
       const event = build(fresh);
       if (event) this.eventEmitter.emit(event[0], event[1]);
@@ -569,7 +688,16 @@ export class TicketService {
         new TicketUpdatedEvent(fresh, changes, userId),
       );
     }
+    // Someone else may have moved the ticket out of the caller's sight since.
+    if (!moves && this.access && !(await this.access.allows(this.access.currentActor(), fresh))) {
+      throw new NotFoundException(`Ticket #${id} not found`);
+    }
     return fresh;
+  }
+
+  /** Runs without the caller's ticket scope. */
+  private unscoped<T>(work: () => Promise<T>): Promise<T> {
+    return this.access ? this.access.withActor(null, work) : work();
   }
 
   async merge(sourceId: number, targetId: number, userId: UserId): Promise<Ticket> {
@@ -580,25 +708,28 @@ export class TicketService {
     const source = await this.findById(sourceId);
     const target = await this.findById(targetId);
 
-    await this.ticketRepo.update(sourceId, {
-      isMerged: true,
-      mergedIntoTicketId: targetId,
-    });
+    await inTransaction(this.ticketRepo.manager, async (manager) => {
+      await manager.withRepository(this.ticketRepo).update(sourceId, {
+        isMerged: true,
+        mergedIntoTicketId: targetId,
+      });
 
-    await this.activityRepo.save({
-      ticketId: sourceId,
-      userId,
-      action: 'merged',
-      newValue: { mergedIntoTicketId: targetId },
-      description: `Merged into ticket #${target.referenceNumber}`,
-    });
+      const activity = manager.withRepository(this.activityRepo);
+      await activity.save({
+        ticketId: sourceId,
+        userId,
+        action: 'merged',
+        newValue: { mergedIntoTicketId: targetId },
+        description: `Merged into ticket #${target.referenceNumber}`,
+      });
 
-    await this.activityRepo.save({
-      ticketId: targetId,
-      userId,
-      action: 'merge_received',
-      newValue: { mergedFromTicketId: sourceId },
-      description: `Received merge from ticket #${source.referenceNumber}`,
+      await activity.save({
+        ticketId: targetId,
+        userId,
+        action: 'merge_received',
+        newValue: { mergedFromTicketId: sourceId },
+        description: `Received merge from ticket #${source.referenceNumber}`,
+      });
     });
 
     this.eventEmitter.emit(
@@ -624,13 +755,15 @@ export class TicketService {
       { account: accountIdentity({ type: original.accountType, id: original.accountId }) },
     );
 
-    await this.activityRepo.save({
-      ticketId: original.id,
-      userId,
-      action: 'split',
-      newValue: { newTicketId: newTicket.id },
-      description: `Ticket split, new ticket #${newTicket.referenceNumber} created`,
-    });
+    await inTransaction(this.ticketRepo.manager, (manager) =>
+      manager.withRepository(this.activityRepo).save({
+        ticketId: original.id,
+        userId,
+        action: 'split',
+        newValue: { newTicketId: newTicket.id },
+        description: `Ticket split, new ticket #${newTicket.referenceNumber} created`,
+      }),
+    );
 
     this.eventEmitter.emit(
       ESCALATED_EVENTS.TICKET_SPLIT,
@@ -713,10 +846,12 @@ export class TicketService {
   }
 
   /**
-   * Fetch related (linked) tickets with their reference, subject, and status.
+   * Fetch related (linked) tickets with their reference, subject, and status:
+   * all of them, or only those of `requesterId`.
    */
   async getRelatedTickets(
     ticketId: number,
+    requesterId?: UserId,
   ): Promise<{ id: number; referenceNumber: string; subject: string; status: string }[]> {
     const links = await this.ticketLinkRepo.find({
       where: [{ ticketId }, { linkedTicketId: ticketId }],
@@ -727,7 +862,10 @@ export class TicketService {
     const relatedIds = links.map((l) => (l.ticketId === ticketId ? l.linkedTicketId : l.ticketId));
 
     const tickets = await this.ticketRepo.find({
-      where: { id: In(relatedIds) },
+      where: {
+        id: In(relatedIds),
+        ...(requesterId === undefined ? {} : { requesterId: comparableUserId(requesterId) }),
+      },
       relations: { status: true },
       select: { id: true, referenceNumber: true, subject: true, statusId: true },
     });
@@ -791,21 +929,24 @@ export class TicketService {
     ticketId: number,
     dto: { customFields?: Record<string, any> },
     values: PendingCustomFieldValues | null,
+    manager?: EntityManager,
   ): Promise<void> {
     if (this.customFields) {
-      if (values?.length) await this.customFields.saveTicketValues(ticketId, values);
+      if (values?.length) await this.customFields.saveTicketValues(ticketId, values, manager);
     } else if (dto.customFields) {
       // Without the service (a hand-built TicketService), as before.
-      await this.saveCustomFields(ticketId, dto.customFields);
+      await this.saveCustomFields(ticketId, dto.customFields, manager);
     }
   }
 
   private async saveCustomFields(
     ticketId: number,
     customFields: Record<string, any>,
+    manager?: EntityManager,
   ): Promise<void> {
+    const stored = manager?.withRepository(this.customFieldValueRepo) ?? this.customFieldValueRepo;
     for (const [fieldId, value] of Object.entries(customFields)) {
-      const existing = await this.customFieldValueRepo.findOne({
+      const existing = await stored.findOne({
         where: {
           customFieldId: parseInt(fieldId, 10),
           entityType: 'ticket',
@@ -815,9 +956,9 @@ export class TicketService {
 
       if (existing) {
         existing.value = String(value);
-        await this.customFieldValueRepo.save(existing);
+        await stored.save(existing);
       } else {
-        await this.customFieldValueRepo.save({
+        await stored.save({
           customFieldId: parseInt(fieldId, 10),
           entityType: 'ticket',
           entityId: ticketId,

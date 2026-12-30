@@ -8,6 +8,7 @@ import {
   SetMetadata,
 } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
+import type { UserId } from '../config/user-id-column';
 import { TwoFactorService } from '../services/two-factor.service';
 import { acceptsHtml, isInertiaRequest, requestUrl } from '../ui/request';
 import { routeUrl } from '../ui/routes';
@@ -75,6 +76,16 @@ export class TwoFactorGate {
     private readonly twoFactor: TwoFactorService,
     private readonly access: AccessControlService,
   ) {}
+
+  /**
+   * Whether a staff user may go on, given whether their session passed the
+   * challenge: the rule of `check`, for realtime connections.
+   */
+  async satisfied(userId: UserId, passedInSession: boolean): Promise<boolean> {
+    if (!this.twoFactor.enabled()) return true;
+    if (await this.twoFactor.confirmedFor(userId)) return passedInSession;
+    return !(await this.twoFactor.required());
+  }
 
   async check(context: ExecutionContext): Promise<void> {
     if (!this.twoFactor.enabled()) return;

@@ -36,3 +36,5 @@ async runNewsletterDispatch() {
 ```
 
 Custom themes are Handlebars files placed in the directory pointed to by `newsletters.themesDir`. Each theme receives `subject`, `body` (pre-rendered HTML), `unsubscribe_url`, `view_in_browser_url`, and `brand.*`.
+
+Tracked links redirect only to addresses the newsletter links to. They are signed with `guestAccess.secret`, `twoFactor.secret` or `inbound.replySecret` (the first one set), so they keep working after the newsletter is edited. Without any of them, and for mail sent by earlier versions, a link works while the newsletter still contains it.

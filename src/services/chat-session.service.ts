@@ -14,6 +14,7 @@ import { AgentProfile } from '../entities/agent-profile.entity';
 import { Reply } from '../entities/reply.entity';
 import { TicketService } from './ticket.service';
 import { ReplyService } from './reply.service';
+import { inTransaction } from './transaction';
 import { ChatRoutingService } from './chat-routing.service';
 import {
   ESCALATED_EVENTS,
@@ -109,7 +110,7 @@ export class ChatSessionService {
       lastActivityAt: new Date(),
     });
 
-    const saved = await this.chatSessionRepo.save(session);
+    const saved = await this.save(session);
 
     this.eventEmitter.emit(ESCALATED_EVENTS.CHAT_STARTED, new ChatStartedEvent(saved));
     if (saved.agentId != null) {
@@ -138,11 +139,18 @@ export class ChatSessionService {
       throw new BadRequestException('Chat session is not in a waiting state.');
     }
 
-    session.agentId = agentId;
-    session.status = 'active';
-    session.acceptedAt = new Date();
-
-    const saved = await this.chatSessionRepo.save(session);
+    const saved = await inTransaction(this.chatSessionRepo.manager, async (manager) => {
+      const sessions = manager.withRepository(this.chatSessionRepo);
+      // Only while it still waits: of two agents accepting at once, one gets it.
+      const { affected } = await sessions.update(
+        { id: session.id, status: 'waiting' },
+        { agentId, status: 'active', acceptedAt: new Date() },
+      );
+      if (affected === 0) {
+        throw new BadRequestException('Chat session is not in a waiting state.');
+      }
+      return sessions.findOneByOrFail({ id: session.id });
+    });
 
     this.eventEmitter.emit(ESCALATED_EVENTS.CHAT_ACCEPTED, {
       session: saved,
@@ -163,7 +171,7 @@ export class ChatSessionService {
     target: { toAgentId?: UserId | null; toDepartmentId?: number | null },
     causerId: UserId,
   ): Promise<ChatSession> {
-    const session = await this.findById(sessionId);
+    let session = await this.findById(sessionId);
     const toAgentId =
       target.toAgentId === undefined || target.toAgentId === null || target.toAgentId === ''
         ? null
@@ -178,41 +186,49 @@ export class ChatSessionService {
     }
     if (
       toAgentId !== null &&
-      this.access?.enabled() &&
-      !(await this.access.allowsAgent(
-        toAgentId,
+      !(await this.ticketService.canTake(
         await this.ticketService.findById(session.ticketId),
+        toAgentId,
+        causerId,
+        toDepartmentId ?? undefined,
       ))
     )
       throw new BadRequestException('Agent cannot access this ticket');
 
-    const fromAgentId = session.agentId ?? null;
-    const ticketChanges: Record<string, any> = {};
-    if (toDepartmentId !== null) {
-      ticketChanges.departmentId = toDepartmentId;
-      session.departmentId = toDepartmentId;
-    }
-    if (toAgentId !== null) {
-      ticketChanges.assigneeId = toAgentId;
-      session.agentId = toAgentId;
-      session.status = 'active';
-      session.acceptedAt = new Date();
-    } else {
-      ticketChanges.assigneeId = null;
-      session.agentId = null;
-      session.status = 'waiting';
-    }
-    session.lastActivityAt = new Date();
+    let fromAgentId: UserId | null = null;
+    const ticketChanges: Record<string, any> = { assigneeId: toAgentId };
+    if (toDepartmentId !== null) ticketChanges.departmentId = toDepartmentId;
 
-    await this.ticketService.update(session.ticketId, ticketChanges as any, causerId);
-    const saved = await this.chatSessionRepo.save(session);
+    // The chat first: once the ticket has moved, the caller may see neither.
+    // Read again each time this runs, as someone else may have transferred it.
+    await this.ticketService.update(
+      session.ticketId,
+      ticketChanges as any,
+      causerId,
+      async (manager, assigneeId) => {
+        // They were eligible above, but not any more.
+        if (toAgentId !== null && assigneeId == null) {
+          throw new BadRequestException('Agent cannot access this ticket');
+        }
+        const current = await manager.findOneBy(ChatSession, { id: sessionId });
+        if (!current) throw new NotFoundException(`Chat session not found: ${sessionId}`);
+        if (current.status === 'ended') throw new BadRequestException('Chat session has ended.');
+        fromAgentId = current.agentId ?? null;
+        if (toDepartmentId !== null) current.departmentId = toDepartmentId;
+        current.agentId = toAgentId;
+        current.status = toAgentId === null ? 'waiting' : 'active';
+        if (toAgentId !== null) current.acceptedAt = new Date();
+        current.lastActivityAt = new Date();
+        session = await manager.save(current);
+      },
+    );
 
     this.eventEmitter.emit(
       ESCALATED_EVENTS.CHAT_TRANSFERRED,
-      new ChatTransferredEvent(saved, fromAgentId, toAgentId, toDepartmentId),
+      new ChatTransferredEvent(session, fromAgentId, toAgentId, toDepartmentId),
     );
 
-    return saved;
+    return session;
   }
 
   /**
@@ -236,12 +252,11 @@ export class ChatSessionService {
       authorId || 0,
     );
 
-    session.lastActivityAt = new Date();
-    await this.chatSessionRepo.save(session);
+    const saved = await this.change(session.id, { lastActivityAt: new Date() });
 
     this.eventEmitter.emit(
       ESCALATED_EVENTS.CHAT_MESSAGE,
-      new ChatMessageEvent(session, reply, authorType),
+      new ChatMessageEvent(saved, reply, authorType),
     );
 
     return reply;
@@ -257,14 +272,27 @@ export class ChatSessionService {
       throw new BadRequestException('Chat session has already ended.');
     }
 
-    session.status = 'ended';
-    session.endedAt = new Date();
-
-    const saved = await this.chatSessionRepo.save(session);
+    const saved = await this.change(session.id, { status: 'ended', endedAt: new Date() });
 
     this.eventEmitter.emit(ESCALATED_EVENTS.CHAT_ENDED, new ChatEndedEvent(saved, causerId));
 
     return saved;
+  }
+
+  /** Committed before anyone is told. */
+  private save(session: ChatSession): Promise<ChatSession> {
+    return inTransaction(this.chatSessionRepo.manager, (manager) =>
+      manager.withRepository(this.chatSessionRepo).save(session),
+    );
+  }
+
+  /** Writes only `fields`: the rest may have changed since the session was read. */
+  private change(id: number, fields: Partial<ChatSession>): Promise<ChatSession> {
+    return inTransaction(this.chatSessionRepo.manager, async (manager) => {
+      const sessions = manager.withRepository(this.chatSessionRepo);
+      await sessions.update(id, fields);
+      return sessions.findOneByOrFail({ id });
+    });
   }
 
   async findById(id: number): Promise<ChatSession> {

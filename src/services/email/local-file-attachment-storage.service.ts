@@ -1,5 +1,5 @@
-import { mkdir, writeFile } from 'fs/promises';
-import { join } from 'path';
+import { mkdir, rm, writeFile } from 'fs/promises';
+import { isAbsolute, join, relative, resolve, sep } from 'path';
 import type { AttachmentStorage } from './attachment-downloader.service';
 
 /**
@@ -37,5 +37,12 @@ export class LocalFileAttachmentStorage implements AttachmentStorage {
 
     await writeFile(fullPath, content);
     return fullPath;
+  }
+
+  /** Only removes files inside the configured root. */
+  async delete(path: string): Promise<void> {
+    const inside = relative(resolve(this.root), resolve(path));
+    if (!inside || inside.split(sep)[0] === '..' || isAbsolute(inside)) return;
+    await rm(resolve(path), { force: true });
   }
 }

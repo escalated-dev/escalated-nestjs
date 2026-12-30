@@ -29,6 +29,9 @@ export interface TicketActor {
   account?: AccountIdentity | null;
 }
 
+/** `resolveUser` answered that there is no such user, as opposed to failing. */
+export class UnknownUserError extends Error {}
+
 export function accountIdentity(value: unknown): { type: string; id: string } | null {
   if (!value || typeof value !== 'object') return null;
   const { type, id } = value as AccountIdentity;
@@ -90,6 +93,8 @@ function installQueryScope(): void {
 
 export class TicketAccess {
   private readonly context = new AsyncLocalStorage<TicketActor | null>();
+  /** The department to judge an actor's access by instead of the ticket's own. */
+  private readonly destinations = new WeakMap<TicketActor, number | null>();
 
   constructor(
     readonly source: DataSource,
@@ -115,8 +120,9 @@ export class TicketAccess {
 
   async resolveUser(id: UserId): Promise<TicketActor | null> {
     const actor = await this.options.ticketAccess?.resolveUser(id);
+    if (!actor)
+      throw new UnknownUserError('ticketAccess.resolveUser must return the requested user');
     if (
-      !actor ||
       typeof actor.isAgent !== 'boolean' ||
       typeof actor.isAdmin !== 'boolean' ||
       String(actor.id) !== String(id)
@@ -156,9 +162,21 @@ export class TicketAccess {
     );
   }
 
-  async allowsAgent(id: UserId, ticket: Pick<Ticket, 'id'>): Promise<boolean> {
+  /** With `departmentId`, whether they may see the ticket once it is in that department. */
+  async allowsAgent(
+    id: UserId,
+    ticket: Pick<Ticket, 'id'>,
+    departmentId?: number | null,
+  ): Promise<boolean> {
     if (!this.enabled()) return true;
-    const actor = await this.resolveUser(id);
+    let actor = await this.resolveUser(id).catch((error) => {
+      if (error instanceof UnknownUserError) return null;
+      throw error;
+    });
+    if (actor && departmentId !== undefined) {
+      actor = { ...actor };
+      this.destinations.set(actor, departmentId === null ? null : Number(departmentId));
+    }
     return !!actor && (actor.isAgent || actor.isAdmin) && this.allows(actor, ticket);
   }
 
@@ -249,8 +267,15 @@ export class TicketAccess {
       const profileColumn = relation.joinColumns[0].databaseName;
       const quote = (value: string) => query.escape(value);
       query.setParameter('__accessUser', comparableUserId(actor.id));
+      let department = column('departmentId');
+      const destination = this.destinations.get(actor);
+      if (destination === null) return '1 = 0';
+      if (destination !== undefined) {
+        query.setParameter('__accessDepartment', destination);
+        department = ':__accessDepartment';
+      }
       predicates.push(
-        `${column('departmentId')} IN (SELECT ad.${quote(departmentColumn)} FROM ${this.table(query, junction)} ad JOIN ${this.table(query, profile)} ap ON ap.${quote(profile.primaryColumns[0].databaseName)} = ad.${quote(profileColumn)} WHERE ap.${quote(profile.findColumnWithPropertyName('userId')!.databaseName)} = :__accessUser)`,
+        `${department} IN (SELECT ad.${quote(departmentColumn)} FROM ${this.table(query, junction)} ad JOIN ${this.table(query, profile)} ap ON ap.${quote(profile.primaryColumns[0].databaseName)} = ad.${quote(profileColumn)} WHERE ap.${quote(profile.findColumnWithPropertyName('userId')!.databaseName)} = :__accessUser)`,
       );
     }
     if (this.options.accounts?.scopeAgents) {

@@ -22,9 +22,10 @@ export class SideConversationService {
     });
   }
 
-  async findById(id: number): Promise<SideConversation> {
+  /** With `ticketId`, only a conversation of that ticket. */
+  async findById(id: number, ticketId?: number): Promise<SideConversation> {
     const conv = await this.sideConvRepo.findOne({
-      where: { id },
+      where: ticketId === undefined ? { id } : { id, ticketId },
       relations: { replies: true },
     });
     if (!conv) throw new NotFoundException(`Side conversation #${id} not found`);
@@ -59,8 +60,9 @@ export class SideConversationService {
     sideConversationId: number,
     userId: UserId,
     body: string,
+    ticketId?: number,
   ): Promise<SideConversationReply> {
-    await this.findById(sideConversationId);
+    await this.findById(sideConversationId, ticketId);
     return this.replyRepo.save({
       sideConversationId,
       userId,
@@ -68,14 +70,14 @@ export class SideConversationService {
     });
   }
 
-  async close(id: number): Promise<SideConversation> {
-    await this.findById(id);
+  async close(id: number, ticketId?: number): Promise<SideConversation> {
+    await this.findById(id, ticketId);
     await this.sideConvRepo.update(id, { status: 'closed' });
     return this.findById(id);
   }
 
-  async reopen(id: number): Promise<SideConversation> {
-    await this.findById(id);
+  async reopen(id: number, ticketId?: number): Promise<SideConversation> {
+    await this.findById(id, ticketId);
     await this.sideConvRepo.update(id, { status: 'open' });
     return this.findById(id);
   }

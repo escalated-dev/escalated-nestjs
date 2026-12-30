@@ -1,9 +1,10 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, IsNull, LessThan, LessThanOrEqual, Repository } from 'typeorm';
+import { FindOptionsWhere, IsNull, LessThan, LessThanOrEqual, Or, Raw, Repository } from 'typeorm';
 import { MailerService } from '@nestjs-modules/mailer';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../../config/escalated.config';
 import { Newsletter, NewsletterDelivery } from '../../entities/newsletter';
+import { inTransaction } from '../transaction';
 import { NewsletterRendererService } from './newsletter-renderer.service';
 
 @Injectable()
@@ -39,10 +40,7 @@ export class NewsletterDispatcherService {
     }
 
     const pending = await this.deliveries.find({
-      where: [
-        { status: 'pending', next_attempt_at: IsNull() },
-        { status: 'pending', next_attempt_at: LessThanOrEqual(new Date()) },
-      ],
+      where: this.mailable(),
       order: { id: 'ASC' as const },
       take: Math.min(batchSize, allowance),
     });
@@ -53,18 +51,38 @@ export class NewsletterDispatcherService {
       return;
     }
 
-    await this.deliveries.update(
-      { id: In(pending.map((d) => d.id)) },
-      { status: 'queued', claimed_at: new Date() },
-    );
-    this.incrementSentThisMinute(pending.length);
-
     for (const delivery of pending) {
+      // Claimed right before it is mailed: meanwhile the newsletter may have been
+      // paused, or another run may have taken the delivery.
+      const { affected } = await inTransaction(this.newsletters.manager, (manager) =>
+        manager
+          .withRepository(this.deliveries)
+          .update(
+            { ...this.mailable(), id: delivery.id },
+            { status: 'queued', claimed_at: new Date() },
+          ),
+      );
+      if (affected === 0) continue;
+      this.incrementSentThisMinute(1);
       await this.dispatchOne(delivery);
     }
 
     await this.finalizeCompletedNewsletters();
     await this.checkAutoPauseAcrossActiveNewsletters();
+  }
+
+  /** Pending, due, and of a newsletter that is being sent. */
+  private mailable(): FindOptionsWhere<NewsletterDelivery> {
+    const sending = this.newsletters
+      .createQueryBuilder('sending')
+      .select('sending.id')
+      .where('sending.status = :sending')
+      .getQuery();
+    return {
+      status: 'pending',
+      next_attempt_at: Or(IsNull(), LessThanOrEqual(new Date())),
+      newsletter_id: Raw((column) => `${column} IN (${sending})`, { sending: 'sending' }),
+    };
   }
 
   private async dispatchOne(delivery: NewsletterDelivery): Promise<void> {
@@ -94,13 +112,6 @@ export class NewsletterDispatcherService {
           'Message-ID': `<n-${full.newsletter_id}-${full.tracking_token}@${host}>`,
         },
       });
-      await this.deliveries.update(full.id, {
-        status: 'sent',
-        sent_at: new Date(),
-        claimed_at: null,
-        next_attempt_at: null,
-      });
-      await this.newsletters.increment({ id: full.newsletter_id }, 'summary_sent', 1);
     } catch (error) {
       this.logger.warn(
         `Newsletter delivery ${full.id} failed: ${
@@ -109,7 +120,7 @@ export class NewsletterDispatcherService {
       );
       const attempts = full.attempt_count + 1;
       if (attempts >= 3) {
-        await this.deliveries.update(full.id, {
+        await this.record(full, {
           status: 'failed',
           failure_reason: error instanceof Error ? error.message : String(error),
           attempt_count: attempts,
@@ -117,13 +128,45 @@ export class NewsletterDispatcherService {
           next_attempt_at: null,
         });
       } else {
-        await this.deliveries.update(full.id, {
+        await this.record(full, {
           status: 'pending',
           attempt_count: attempts,
           claimed_at: null,
           next_attempt_at: this.backoffDate(attempts),
         });
       }
+      return;
+    }
+    // Outside the try: a mail that went out is not tried again if this fails.
+    await this.record(full, {
+      status: 'sent',
+      sent_at: new Date(),
+      claimed_at: null,
+      next_attempt_at: null,
+    });
+  }
+
+  /** The outcome of a delivery first: a count that fails must not have it mailed again. */
+  private async record(
+    delivery: NewsletterDelivery,
+    outcome: Partial<NewsletterDelivery>,
+  ): Promise<void> {
+    await inTransaction(this.newsletters.manager, (manager) =>
+      manager.withRepository(this.deliveries).update(delivery.id, outcome),
+    );
+    if (outcome.status !== 'sent') return;
+    try {
+      await inTransaction(this.newsletters.manager, (manager) =>
+        manager
+          .withRepository(this.newsletters)
+          .increment({ id: delivery.newsletter_id }, 'summary_sent', 1),
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Newsletter delivery ${delivery.id} was sent but not counted: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
     }
   }
 
@@ -144,19 +187,24 @@ export class NewsletterDispatcherService {
 
   private async finalizeCompletedNewsletters(): Promise<void> {
     const sending = await this.newsletters.find({ where: { status: 'sending' } });
+    const open = this.deliveries
+      .createQueryBuilder('open')
+      .select('open.newsletter_id')
+      .where("open.status IN ('pending', 'queued')")
+      .getQuery();
     for (const n of sending) {
-      const remaining = await this.deliveries.count({
-        where: [
-          { newsletter_id: n.id, status: 'pending' },
-          { newsletter_id: n.id, status: 'queued' },
-        ],
-      });
-      if (remaining === 0) {
-        await this.newsletters.update(n.id, {
-          status: 'sent',
-          sent_at: n.sent_at ?? new Date(),
-        });
-      }
+      // In turn with the planner, which writes the status before the deliveries.
+      await inTransaction(this.newsletters.manager, (manager) =>
+        manager.withRepository(this.newsletters).update(
+          {
+            id: Raw((column) => `${column} = :newsletter AND ${column} NOT IN (${open})`, {
+              newsletter: n.id,
+            }),
+            status: 'sending',
+          },
+          { status: 'sent', sent_at: n.sent_at ?? new Date() },
+        ),
+      );
     }
   }
 

@@ -1,5 +1,7 @@
 import { lookup } from 'dns/promises';
-import { BlockList, isIP } from 'net';
+import * as http from 'http';
+import * as https from 'https';
+import { BlockList, isIP, type LookupFunction } from 'net';
 
 /**
  * Webhook URLs are supplied by admins and fetched by the server, so a stored
@@ -68,6 +70,11 @@ export function isPublicAddress(address: string): boolean {
  * be public, so a hostname with one private record is refused.
  */
 export async function assertPublicWebhookUrl(rawUrl: string): Promise<void> {
+  await publicAddresses(rawUrl);
+}
+
+/** The addresses {@link assertPublicWebhookUrl} checks. */
+async function publicAddresses(rawUrl: string): Promise<string[]> {
   let url: URL;
   try {
     url = new URL(rawUrl);
@@ -90,6 +97,69 @@ export async function assertPublicWebhookUrl(rawUrl: string): Promise<void> {
   if (addresses.length === 0 || !addresses.every(isPublicAddress)) {
     throw nonPublic();
   }
+  return addresses;
+}
+
+export interface WebhookResponse {
+  status: number;
+  ok: boolean;
+  body: string;
+}
+
+/**
+ * POSTs to a webhook URL, connecting only to an address that was checked: a
+ * hostname is not looked up a second time. Redirects are not followed.
+ */
+export async function postToPublicUrl(
+  rawUrl: string,
+  headers: Record<string, string>,
+  body: string,
+  timeoutMs = 10000,
+): Promise<WebhookResponse> {
+  const addresses = await publicAddresses(rawUrl);
+  const url = new URL(rawUrl);
+  const signal = AbortSignal.timeout(timeoutMs);
+  if (isIP(url.hostname.replace(/^\[(.*)\]$/, '$1'))) {
+    const response = await fetch(rawUrl, {
+      method: 'POST',
+      headers,
+      body,
+      redirect: 'manual',
+      signal,
+    });
+    const text = await response.text().catch(() => '');
+    return { status: response.status, ok: response.ok, body: text };
+  }
+
+  const checked = addresses.map((address) => ({ address, family: isIP(address) }));
+  const lookupChecked: LookupFunction = (_host, options, callback) =>
+    options.all ? callback(null, checked) : callback(null, checked[0].address, checked[0].family);
+  return new Promise((resolve, reject) => {
+    const request = (url.protocol === 'https:' ? https : http).request(
+      url,
+      {
+        method: 'POST',
+        headers: { ...headers, 'Content-Length': String(Buffer.byteLength(body)) },
+        lookup: lookupChecked,
+        agent: false,
+        signal,
+      },
+      (response) => {
+        const status = response.statusCode ?? 0;
+        const chunks: Buffer[] = [];
+        const done = (text: string) =>
+          resolve({ status, ok: status >= 200 && status < 300, body: text });
+        // It has answered: losing the rest of the body does not undo that.
+        request.off('error', reject);
+        request.on('error', () => done(''));
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('end', () => done(Buffer.concat(chunks).toString('utf8')));
+        response.on('error', () => done(''));
+      },
+    );
+    request.on('error', reject);
+    request.end(body);
+  });
 }
 
 async function resolveAll(host: string): Promise<string[]> {

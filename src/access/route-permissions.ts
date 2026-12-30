@@ -16,6 +16,8 @@
  * routes, which the plugin guards with its own capability.
  */
 
+import { isSolvedStatus } from '../entities/status-category';
+
 export type PermissionEntry = readonly [method: string, pattern: string, slugs: readonly string[]];
 
 /** Statuses whose change needs `ticket.close` as well as `ticket.edit`. */
@@ -257,6 +259,7 @@ export function isRouteMapped(method: string, path: string): boolean {
 export interface StatusRef {
   slug?: string | null;
   category?: string | null;
+  isClosed?: boolean | null;
 }
 
 export interface RequestFacts {
@@ -267,14 +270,46 @@ export interface RequestFacts {
   status: (value: unknown) => Promise<StatusRef | null>;
 }
 
-async function closing(value: unknown, facts: RequestFacts): Promise<string[]> {
+async function closing(value: unknown, facts: Pick<RequestFacts, 'status'>): Promise<string[]> {
   if (value === undefined || value === null || value === '') return [];
   if (typeof value === 'string' && CLOSING_STATUSES.includes(value)) return ['ticket.close'];
   const status = await facts.status(value);
-  if (!status) return [];
-  return CLOSING_STATUSES.includes(String(status.slug)) || status.category === 'solved'
+  return isSolvedStatus(status) || CLOSING_STATUSES.includes(String(status?.slug))
     ? ['ticket.close']
     : [];
+}
+
+/** Macro actions, under their old and new names, and the permission each needs. */
+const MACRO_ACTIONS: Record<string, string[]> = {
+  ...Object.fromEntries(
+    [
+      'status',
+      'priority',
+      'tags',
+      'department',
+      'set_status',
+      'set_priority',
+      'set_department',
+    ].map((type) => [type, EDIT]),
+  ),
+  assign: ['ticket.assign'],
+  reply: ['reply.create'],
+  add_reply: ['reply.create'],
+  note: ['reply.create_internal'],
+  add_note: ['reply.create_internal'],
+};
+
+/** The slugs a macro action needs, as on its own route. */
+export async function macroActionPermissions(
+  action: Record<string, any>,
+  facts: Pick<RequestFacts, 'status'>,
+): Promise<string[]> {
+  const type = String(action?.type ?? '');
+  const required = [...(MACRO_ACTIONS[type] ?? [])];
+  if (type === 'status' || type === 'set_status') {
+    required.push(...(await closing(action.value, facts)));
+  }
+  return required;
 }
 
 function internalReply(body: any): boolean {
@@ -303,7 +338,9 @@ export async function requiredPermissions(facts: RequestFacts): Promise<string[]
   } else if (regex(`${G}/tickets/*/replies`).test(path) && internalReply(body)) {
     required = ['reply.create_internal'];
   } else if (required.includes('ticket.edit')) {
-    required.push(...(await closing(body.status ?? body.statusId ?? body.status_id, facts)));
+    for (const status of [body.status, body.statusId, body.status_id]) {
+      required.push(...(await closing(status, facts)));
+    }
     if (facts.method.toUpperCase() === 'PUT' && body.assigneeId !== undefined) {
       required.push('ticket.assign');
     }

@@ -51,8 +51,23 @@ export class NewsletterPublicController {
   }
 
   @Get('c/:token')
-  async click(@Param('token') token: string, @Query('u') encoded = '', @Res() res: Response) {
-    const destination = decodeTrackedUrl(encoded);
+  async click(
+    @Param('token') token: string,
+    @Query('u') encoded = '',
+    @Res() res: Response,
+    @Query('s') signature = '',
+  ) {
+    const destination = decodeTrackedUrl(String(encoded));
+    const delivery = await this.findRendered(token);
+    if (!this.renderer.isTrackedLink(delivery, destination, String(signature))) {
+      res
+        .status(400)
+        .type('html')
+        .send(
+          '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Link not available</title></head><body><p>This link is not part of an email we sent, or the email has changed since.</p></body></html>',
+        );
+      return;
+    }
     await this.tracker.recordClick(token, destination);
     res.redirect(302, destination);
   }
@@ -84,10 +99,7 @@ export class NewsletterPublicController {
 
   @Get('v/:token')
   async view(@Param('token') token: string, @Res() res: Response) {
-    const delivery = await this.deliveries.findOne({
-      where: { tracking_token: token },
-      relations: { newsletter: { template: true }, contact: true },
-    });
+    const delivery = await this.findRendered(token);
     if (!delivery) {
       res
         .status(200)
@@ -97,7 +109,15 @@ export class NewsletterPublicController {
         );
       return;
     }
-    res.status(200).type('html').send(this.renderer.render(delivery));
+    res.status(200).type('html').send(this.renderer.renderForBrowser(delivery));
+  }
+
+  /** The delivery with all that rendering it needs. */
+  private findRendered(token: string): Promise<NewsletterDelivery | null> {
+    return this.deliveries.findOne({
+      where: { tracking_token: token },
+      relations: { newsletter: { template: true }, contact: true },
+    });
   }
 
   private async findDelivery(token: string): Promise<NewsletterDelivery | null> {

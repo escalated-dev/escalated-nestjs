@@ -23,6 +23,14 @@ export interface AttachmentStorage {
    * Persist the content and return a backend-specific path/key.
    */
   put(filename: string, content: Buffer, contentType: string): Promise<string>;
+
+  /**
+   * Optional: remove the file {@link put} stored under this path/key, when
+   * data retention deletes its attachment. Every configured storage is asked,
+   * so ignore a path this one did not store, and one that is already gone.
+   * Without it the files stay until the host removes them.
+   */
+  delete?(path: string): Promise<void>;
 }
 
 /** DI token for the {@link AttachmentStorage} implementation. */

@@ -312,6 +312,7 @@ describe('roles & permissions switched on', () => {
         body,
       });
     expect((await put({ statusId: w.closed.id })).status).toBe(403);
+    expect((await put({ status: 'open', statusId: w.closed.id })).status).toBe(403);
     expect((await put({ assigneeId: editor.id })).status).toBe(403);
     expect((await put({ priority: 'high' })).status).toBe(200);
 
