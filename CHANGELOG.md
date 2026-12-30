@@ -7,20 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.20] - 2026-12-29
+
 ### Security
 
 - The chat widget keeps only known-safe HTML elements and attributes in replies and knowledge base articles. The bundle is built from `@escalated-dev/escalated` 0.12.16.
-
-### Fixed
-
-- Keep the attachments of SES mail stored in S3. With the new `inbound.ses.attachmentStorage` option and the optional `postal-mime` package, they are saved on the ticket or reply under the same `maxFileSize` and `allowedFileTypes` rules as IMAP mail. Without a storage, dropped attachments are logged.
-- Keep the attachments of Postmark mail. The files Postmark sends base64-encoded in the webhook's `Attachments`, inline images included, are saved on the new ticket or reply through the new `inbound.postmark.attachmentStorage` option, under the same `maxFileSize` and `allowedFileTypes` rules as IMAP mail. A redelivered message saves nothing again. Without a storage they are still dropped, now with a warning. Hosts must allow Postmark's payload size in their JSON body limit (docs/getting-started.md).
-- Keep the attachments of Mailgun mail. The webhook now reads Mailgun's multipart post itself (after the shared secret is checked) and saves its `attachment-1..N` files, in that order and inline images included, or the base64 `attachments` of a JSON post, on the new ticket or reply through the new `inbound.mailgun.attachmentStorage` option, under the same `maxFileSize` and `allowedFileTypes` rules as IMAP mail. A redelivered message saves nothing again; a missing storage or a storage error is logged and the message is still delivered. The files of a stored message, listed only by URL, are not fetched, since this package holds no Mailgun API key; that is logged. Long message bodies need a raised urlencoded body limit (docs/getting-started.md).
-- The audit copy of an inbound webhook payload no longer keeps the base64 contents of inline-sent files (Postmark's `Attachments`, a Mailgun JSON post's `attachments`); names, types and content IDs stay.
-- Staff API `POST /tickets/{reference}/macro` now answers `Macro "<name>" applied.` as staff API contract v1 says. An unknown macro, or one that is neither shared nor yours, is 404 instead of 422. A missing or non-integer `macro_id` is still 422.
-
-### Security
-
 - Turning two-factor off needs an authenticator or recovery code, on the settings page and for API clients. It shares the challenge's limit of 5 attempts per user per minute, counted per enrolment. An unfinished setup is still removed without a code.
 - A recovery code can be used only once, also by two sign-ins at the same moment.
 - Two-factor checks read the enrolment from the primary database and past TypeORM's query cache, so an enrolment confirmed a moment ago is always asked for.
@@ -30,18 +21,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With `ESCALATED_USER_KEY_TYPE=string` on MySQL and MariaDB, user IDs are compared as text for two-factor, permissions, agent profiles, API tokens and customer tickets, so user `42` is no longer taken for user `042`.
 - Confirming a two-factor setup that a newer setup has just replaced is refused. Of two setups started at the same moment, one is kept and the other gets a 409 to try again.
 
-### Upgrading
+### Fixed
 
-- Update the published `@escalated-dev/escalated` UI assets together with this version. Older ones do not ask for the code that turning two-factor off now needs.
-- Update all instances of the application together: an older one still turns two-factor off without a code.
-- For code that calls `TwoFactorService` itself: `setup` throws a `ConflictException` when another setup was started at the same moment, `confirmedFor` throws when an enrolment on the agent profile cannot be moved, and every method except `confirmedFor` and `isEnabled` throws without a user ID. `disable` and `reset` still need no code. `TwoFactorController.disable` takes the body first.
-- `AgentService.create` and `update`, and `POST` and `PUT /admin/agents`, ignore `twoFactorEnabled`, `twoFactorSecret` and `twoFactorRecoveryCodes`. Users enrol themselves, and `TwoFactorService.reset(userId)` removes an enrolment. `create` ignores an `id`, so it never changes an existing profile, and answers 409 when the user already has one, and `update` answers 409 when the profile is given to another user while someone else does the same.
+- Keep the attachments of SES mail stored in S3. With the new `inbound.ses.attachmentStorage` option and the optional `postal-mime` package, they are saved on the ticket or reply under the same `maxFileSize` and `allowedFileTypes` rules as IMAP mail. Without a storage, dropped attachments are logged.
+- Keep the attachments of Postmark mail. The files Postmark sends base64-encoded in the webhook's `Attachments`, inline images included, are saved on the new ticket or reply through the new `inbound.postmark.attachmentStorage` option, under the same `maxFileSize` and `allowedFileTypes` rules as IMAP mail. A redelivered message saves nothing again. Without a storage they are still dropped, now with a warning. Hosts must allow Postmark's payload size in their JSON body limit (docs/getting-started.md).
+- Keep the attachments of Mailgun mail. The webhook now reads Mailgun's multipart post itself (after the shared secret is checked) and saves its `attachment-1..N` files, in that order and inline images included, or the base64 `attachments` of a JSON post, on the new ticket or reply through the new `inbound.mailgun.attachmentStorage` option, under the same `maxFileSize` and `allowedFileTypes` rules as IMAP mail. A redelivered message saves nothing again; a missing storage or a storage error is logged and the message is still delivered. The files of a stored message, listed only by URL, are not fetched, since this package holds no Mailgun API key; that is logged. Long message bodies need a raised urlencoded body limit (docs/getting-started.md).
+- The audit copy of an inbound webhook payload no longer keeps the base64 contents of inline-sent files (Postmark's `Attachments`, a Mailgun JSON post's `attachments`); names, types and content IDs stay.
+- Staff API `POST /tickets/{reference}/macro` now answers `Macro "<name>" applied.` as staff API contract v1 says. An unknown macro, or one that is neither shared nor yours, is 404 instead of 422. A missing or non-integer `macro_id` is still 422.
 
 ### Documentation
 
 - The getting started guide says which string user IDs MySQL takes for the same user.
 - The requirements name the supported databases: PostgreSQL, MySQL and SQLite, with MariaDB handled like MySQL but not part of the test runs. They no longer promise every database TypeORM supports.
 - The quick start and getting started guide build the tagged GitHub release and install the archive, because the package is not on npm.
+
+### Upgrading
+
+- Update the published `@escalated-dev/escalated` UI assets together with this version. Older ones do not ask for the code that turning two-factor off now needs.
+- Update all instances of the application together: an older one still turns two-factor off without a code.
+- For code that calls `TwoFactorService` itself: `setup` throws a `ConflictException` when another setup was started at the same moment, `confirmedFor` throws when an enrolment on the agent profile cannot be moved, and every method except `confirmedFor` and `isEnabled` throws without a user ID. `disable` and `reset` still need no code. `TwoFactorController.disable` takes the body first.
+- `AgentService.create` and `update`, and `POST` and `PUT /admin/agents`, ignore `twoFactorEnabled`, `twoFactorSecret` and `twoFactorRecoveryCodes`. Users enrol themselves, and `TwoFactorService.reset(userId)` removes an enrolment. `create` ignores an `id`, so it never changes an existing profile, and answers 409 when the user already has one, and `update` answers 409 when the profile is given to another user while someone else does the same.
 
 ## [1.2.19] - 2026-12-19
 
