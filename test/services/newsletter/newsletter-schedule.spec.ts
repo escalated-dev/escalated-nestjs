@@ -14,6 +14,7 @@ import { ContactSegmentResolverService } from '../../../src/services/newsletter/
 import { NewsletterDispatcherService } from '../../../src/services/newsletter/newsletter-dispatcher.service';
 import { NewsletterPlannerService } from '../../../src/services/newsletter/newsletter-planner.service';
 import { NewsletterRendererService } from '../../../src/services/newsletter/newsletter-renderer.service';
+import { inTransaction } from '../../../src/services/transaction';
 import { bootEscalatedModule } from '../../integration/boot-escalated-module';
 
 jest.setTimeout(60000);
@@ -224,18 +225,40 @@ describe('starting a newsletter', () => {
       const segments = app.get(ContactSegmentResolverService, { strict: false });
       const resolve = segments.resolveSendable.bind(segments);
       const sendMail = jest.fn();
-      let overlapping: Promise<void> | undefined;
+      let planning = () => {};
+      const started = new Promise<void>((done) => (planning = done));
       const spy = jest.spyOn(segments, 'resolveSendable').mockImplementation(async (...args) => {
-        overlapping = dispatcher(sendMail).dispatchBatch();
+        planning();
         await new Promise((done) => setTimeout(done, 50));
         return resolve(...args);
       });
-      await app.get(NewsletterPlannerService, { strict: false }).plan(newsletter);
+      const plan = app.get(NewsletterPlannerService, { strict: false }).plan(newsletter);
+      await started;
+      await Promise.all([plan, dispatcher(sendMail).dispatchBatch()]);
       spy.mockRestore();
-      await overlapping;
       await dispatcher(sendMail).dispatchBatch();
       expect(sendMail).toHaveBeenCalledTimes(2);
       expect((await state(newsletter.id)).status).toBe('sent');
+    });
+
+    it('records what was mailed apart from a transaction that is rolled back', async () => {
+      const id = await planned();
+      let other: Promise<unknown> | undefined;
+      const sendMail = jest.fn(async () => {
+        other ??= inTransaction(source.manager, async () => {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          throw new Error('rolled back');
+        }).catch(() => undefined);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      await dispatcher(sendMail).dispatchBatch();
+      await other;
+      const deliveries = source.getRepository(NewsletterDelivery);
+      expect(await deliveries.countBy({ newsletter_id: id, status: 'sent' })).toBe(2);
+      expect(await source.getRepository(Newsletter).findOneByOrFail({ id })).toMatchObject({
+        status: 'sent',
+        summary_sent: 2,
+      });
     });
   });
 });

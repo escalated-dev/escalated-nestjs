@@ -558,10 +558,10 @@ export class TicketService {
     }
 
     // Handle assignment change
-    if (dto.assigneeId !== undefined && dto.assigneeId !== ticket.assigneeId) {
+    if (dto.assigneeId === '') (dto as any).assigneeId = null;
+    if (dto.assigneeId !== undefined && String(dto.assigneeId ?? '') !== present) {
       const previousAssigneeId = ticket.assigneeId;
-      const unassigning = dto.assigneeId === null || dto.assigneeId === '';
-      if (unassigning) (dto as any).assigneeId = null;
+      const unassigning = dto.assigneeId === null;
       changes.assigneeId = { old: previousAssigneeId, new: dto.assigneeId };
 
       activities.push({

@@ -368,6 +368,19 @@ describe('configurable ticket access over HTTP', () => {
       expect((await fresh(target.id)).assigneeId).toBeNull();
     });
 
+    it('announces nothing for an assignee who stays, whatever the type of the id', async () => {
+      const events = app.get(EventEmitter2);
+      const target = await inOwn();
+      await source.getRepository(Ticket).update(target.id, { assigneeId: OWN_AGENT });
+      const emit = jest.spyOn(events, 'emit');
+      await app
+        .get(TicketService)
+        .update(target.id, { assigneeId: String(OWN_AGENT) } as any, ADMIN);
+      expect(emit).not.toHaveBeenCalled();
+      emit.mockRestore();
+      expect(await source.getRepository(TicketActivity).countBy({ ticketId: target.id })).toBe(0);
+    });
+
     it('refuses a chat transfer whose agent stops being eligible during it', async () => {
       const tickets = app.get(TicketService);
       const target = await inOwn();

@@ -195,7 +195,9 @@ export class DataRetentionService {
         take: BATCH,
       });
       if (!rows.length) break;
-      await repo.delete({ id: In(rows.map((row) => row.id)) });
+      await inTransaction(this.manager, (manager) =>
+        manager.getRepository(Attachment).delete({ id: In(rows.map((row) => row.id)) }),
+      );
       await this.deleteFiles(rows.map((row) => row.filePath));
     }
     return count;

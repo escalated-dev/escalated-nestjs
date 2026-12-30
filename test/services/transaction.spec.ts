@@ -26,6 +26,18 @@ describe('inTransaction on SQLite', () => {
     await expect(inTransaction(source.manager, work)).resolves.toBe('done');
   });
 
+  it('refuses a nested call without the manager instead of waiting for itself', async () => {
+    let later: Promise<string> | undefined;
+    await inTransaction(source.manager, async () => {
+      await expect(inTransaction(source.manager, async () => 'inner')).rejects.toThrow('Already');
+      // Work that outlives the transaction is not nested in it.
+      later = new Promise<void>((resolve) => setTimeout(resolve, 20)).then(() =>
+        inTransaction(source.manager, async () => 'later'),
+      );
+    });
+    await expect(later).resolves.toBe('later');
+  });
+
   it('joins the transaction of the manager it is given', async () => {
     const work = jest.fn(async () => 'done');
     await expect(source.transaction((manager) => inTransaction(manager, work))).resolves.toBe(

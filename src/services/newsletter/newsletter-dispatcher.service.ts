@@ -112,13 +112,6 @@ export class NewsletterDispatcherService {
           'Message-ID': `<n-${full.newsletter_id}-${full.tracking_token}@${host}>`,
         },
       });
-      await this.deliveries.update(full.id, {
-        status: 'sent',
-        sent_at: new Date(),
-        claimed_at: null,
-        next_attempt_at: null,
-      });
-      await this.newsletters.increment({ id: full.newsletter_id }, 'summary_sent', 1);
     } catch (error) {
       this.logger.warn(
         `Newsletter delivery ${full.id} failed: ${
@@ -127,7 +120,7 @@ export class NewsletterDispatcherService {
       );
       const attempts = full.attempt_count + 1;
       if (attempts >= 3) {
-        await this.deliveries.update(full.id, {
+        await this.record(full, {
           status: 'failed',
           failure_reason: error instanceof Error ? error.message : String(error),
           attempt_count: attempts,
@@ -135,14 +128,36 @@ export class NewsletterDispatcherService {
           next_attempt_at: null,
         });
       } else {
-        await this.deliveries.update(full.id, {
+        await this.record(full, {
           status: 'pending',
           attempt_count: attempts,
           claimed_at: null,
           next_attempt_at: this.backoffDate(attempts),
         });
       }
+      return;
     }
+    // Outside the try: a mail that went out is not tried again if this fails.
+    await this.record(full, {
+      status: 'sent',
+      sent_at: new Date(),
+      claimed_at: null,
+      next_attempt_at: null,
+    });
+  }
+
+  /** The outcome of a delivery and the count of its newsletter, in one transaction. */
+  private async record(
+    delivery: NewsletterDelivery,
+    outcome: Partial<NewsletterDelivery>,
+  ): Promise<void> {
+    await inTransaction(this.newsletters.manager, async (manager) => {
+      await manager.withRepository(this.deliveries).update(delivery.id, outcome);
+      if (outcome.status !== 'sent') return;
+      await manager
+        .withRepository(this.newsletters)
+        .increment({ id: delivery.newsletter_id }, 'summary_sent', 1);
+    });
   }
 
   private formatFrom(d: NewsletterDelivery): string {

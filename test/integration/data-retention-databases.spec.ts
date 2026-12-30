@@ -25,6 +25,7 @@ import {
   WorkflowLog,
 } from '../../src/entities';
 import { DataRetentionService, retentionDays } from '../../src/services/data-retention.service';
+import { inTransaction } from '../../src/services/transaction';
 import { deliverInbound, inboundDeliveryKey } from '../../src/services/email/deliver-inbound';
 import { LocalFileAttachmentStorage } from '../../src/services/email/local-file-attachment-storage.service';
 import { SettingsService } from '../../src/services/settings.service';
@@ -339,6 +340,33 @@ describe.each(databases)('data retention purge on %s', (_name, options) => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it('keeps the purge apart from a transaction that is rolled back', async () => {
+    const remove = jest.fn(async () => undefined);
+    const purge = new DataRetentionService(settings, source.getRepository(Ticket), {
+      importAttachmentStorage: { name: 'spy', put: async () => 'x', delete: remove },
+    } as any);
+    await settings.set('retention_attachments', '1_year');
+    const attachments = source.getRepository(Attachment);
+    const { id } = await attachments.save({
+      ticketId: (await ticket(open, null)).id,
+      fileName: 'a.txt',
+      filePath: 'rolled-back.txt',
+      mimeType: 'text/plain',
+      fileSize: 1,
+    } as Partial<Attachment>);
+    await attachments.update(id, { createdAt: ago(2 * 365) });
+
+    const other = inTransaction(source.manager, async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      throw new Error('rolled back');
+    }).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await purge.purgeExpired({ now });
+    await other;
+    expect(remove).toHaveBeenCalledWith('rolled-back.txt');
+    expect(await attachments.existsBy({ id })).toBe(false);
   });
 
   it('deletes attachments, audit logs and expired guest codes past their cutoffs', async () => {
