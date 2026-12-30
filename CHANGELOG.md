@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Require `markdown-it` 15.2.2, which fixes slow parsing of crafted Markdown with nested images, brackets, or link and image labels.
+
 ## [1.2.20] - 2026-12-29
 
 ### Security
