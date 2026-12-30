@@ -21,6 +21,7 @@ import {
   AgentProfile,
   ApiToken,
   Reply,
+  TicketActivity,
   TicketLink,
   SlaPolicy,
   ChatSession,
@@ -298,6 +299,8 @@ describe('configurable ticket access over HTTP', () => {
       try {
         // No such department: the ticket's foreign key refuses it.
         await expect(transfer(999999)).rejects.toThrow();
+        const activity = source.getRepository(TicketActivity);
+        expect(await activity.countBy({ ticketId: target.id })).toBe(0);
         expect(await chats.findOneByOrFail({ id: session.id })).toMatchObject({
           status: 'active',
           agentId: 1,
@@ -312,6 +315,30 @@ describe('configurable ticket access over HTTP', () => {
         expect((await fresh(target.id)).departmentId).toBe(hidden.departmentId);
       } finally {
         await chats.delete(session.id);
+      }
+    });
+
+    it('refuses a chat transfer that names the present assignee, if they may not have it there', async () => {
+      const target = await inOwn();
+      await source.getRepository(Ticket).update(target.id, { assigneeId: OWN_AGENT });
+      const session = await source.getRepository(ChatSession).save({
+        ticketId: target.id,
+        status: 'waiting',
+        lastActivityAt: new Date(),
+      } as Partial<ChatSession>);
+      try {
+        await source.getRepository(AgentProfile).update({ userId: OWN_AGENT }, { isActive: false });
+        for (const toDepartmentId of [visible.departmentId, null]) {
+          await expect(
+            app
+              .get(ChatSessionService)
+              .transfer(session.id, { toAgentId: OWN_AGENT, toDepartmentId }, ADMIN),
+          ).rejects.toThrow('cannot access');
+        }
+        expect((await fresh(target.id)).assigneeId).toBe(OWN_AGENT);
+      } finally {
+        await source.getRepository(AgentProfile).update({ userId: OWN_AGENT }, { isActive: true });
+        await source.getRepository(ChatSession).delete(session.id);
       }
     });
 

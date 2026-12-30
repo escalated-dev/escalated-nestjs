@@ -402,7 +402,7 @@ export class TicketService {
 
   /**
    * Changes a ticket. `alongside` writes in the same transaction as the ticket's
-   * own row, before it; events go out once both are written.
+   * own row and activity, before them; events go out once all is written.
    */
   async update(
     id: number,
@@ -430,6 +430,8 @@ export class TicketService {
     // Checked before anything is written; omitting them changes nothing.
     const customValues = await this.checkCustomFields(dto, false);
     const changes: Record<string, any> = {};
+    // Written with the ticket's own row.
+    const activities: Array<Partial<TicketActivity>> = [];
     // Events announced once the update is written, with the updated ticket.
     const pending: Array<(fresh: Ticket) => [string, object] | null> = [];
 
@@ -439,7 +441,7 @@ export class TicketService {
 
     if (dto.priority !== undefined && dto.priority !== ticket.priority) {
       changes.priority = { old: ticket.priority, new: dto.priority };
-      await this.activityRepo.save({
+      activities.push({
         ticketId: id,
         userId,
         action: 'priority_changed',
@@ -459,7 +461,7 @@ export class TicketService {
       const previousDepartmentId = ticket.departmentId ?? null;
       const newDepartmentId = dto.departmentId ?? null;
       changes.departmentId = { old: previousDepartmentId, new: newDepartmentId };
-      await this.activityRepo.save({
+      activities.push({
         ticketId: id,
         userId,
         action: 'department_changed',
@@ -486,7 +488,7 @@ export class TicketService {
       // SLA. Leaving it for an open status (a reopen) clears both stamps.
       stamps = solvedTimestamps(ticket, newStatus);
 
-      await this.activityRepo.save({
+      activities.push({
         ticketId: id,
         userId,
         action: 'status_changed',
@@ -516,7 +518,7 @@ export class TicketService {
       if (unassigning) (dto as any).assigneeId = null;
       changes.assigneeId = { old: previousAssigneeId, new: dto.assigneeId };
 
-      await this.activityRepo.save({
+      activities.push({
         ticketId: id,
         userId,
         action: unassigning ? 'unassigned' : 'assigned',
@@ -550,7 +552,7 @@ export class TicketService {
       }
       (dto as any).snoozedUntil = snoozedUntil;
 
-      await this.activityRepo.save({
+      activities.push({
         ticketId: id,
         userId,
         action: 'snoozed',
@@ -607,13 +609,23 @@ export class TicketService {
     if ((dto as any).snoozedUntil !== undefined)
       updateData.snoozedUntil = (dto as any).snoozedUntil;
 
+    const write = async (
+      activityRepo: Repository<TicketActivity>,
+      ticketRepo: Repository<Ticket>,
+    ) => {
+      for (const activity of activities) await activityRepo.save(activity);
+      if (Object.keys(updateData).length > 0) await ticketRepo.update(id, updateData);
+    };
     if (alongside) {
       await this.ticketRepo.manager.transaction(async (manager) => {
         await alongside(manager);
-        if (Object.keys(updateData).length > 0) await manager.update(Ticket, id, updateData);
+        await write(
+          manager.withRepository(this.activityRepo),
+          manager.withRepository(this.ticketRepo),
+        );
       });
-    } else if (Object.keys(updateData).length > 0) {
-      await this.ticketRepo.update(id, updateData);
+    } else {
+      await write(this.activityRepo, this.ticketRepo);
     }
 
     // Every event carries the ticket as written, not the copy read before the change.

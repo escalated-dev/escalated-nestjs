@@ -376,6 +376,20 @@ describe('websocket gateway with two-factor on', () => {
     expect(agent.events.map((e) => e.name)).toEqual(['notification.created']);
   });
 
+  it('leaves a channel that was left again while the connection was being identified', async () => {
+    delay = 100;
+    const agent = await open({ userId: AGENT });
+    for (const channel of ['kept', 'left']) agent.socket.emit('join:plugin', { channel });
+    agent.socket.emit('leave:plugin', { channel: 'left' });
+    await settle(delay + 300);
+    const gateway = started.app.get(EscalatedGateway);
+    for (const channel of ['kept', 'left']) {
+      await gateway.pluginBroadcast({ channel }, `plugin:${channel}`, {});
+    }
+    await settle();
+    expect(agent.events.map((e) => e.name)).toEqual(['plugin:kept']);
+  });
+
   it('keeps staff who still have to enrol out while two-factor is required', async () => {
     const settings = started.app.get(SettingsService);
     await settings.set('two_factor_required', '1');

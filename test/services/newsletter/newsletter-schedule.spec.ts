@@ -1,3 +1,4 @@
+import { UnprocessableEntityException } from '@nestjs/common';
 import { TestingModule } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import { AdminNewsletterController } from '../../../src/controllers/newsletter/admin-newsletter.controller';
@@ -9,6 +10,7 @@ import {
   NewsletterListMember,
 } from '../../../src/entities/newsletter';
 import { EscalatedSchedulerService } from '../../../src/scheduling/escalated-scheduler.service';
+import { ContactSegmentResolverService } from '../../../src/services/newsletter/contact-segment-resolver.service';
 import { NewsletterDispatcherService } from '../../../src/services/newsletter/newsletter-dispatcher.service';
 import { NewsletterPlannerService } from '../../../src/services/newsletter/newsletter-planner.service';
 import { bootEscalatedModule } from '../../integration/boot-escalated-module';
@@ -92,16 +94,12 @@ describe('starting a newsletter', () => {
     expect(await state(newsletter.id)).toEqual({ status: 'draft', deliveries: 0 });
   });
 
-  it('is still a draft when an admin sends it, until it has its deliveries', async () => {
-    const planner = app.get(NewsletterPlannerService, { strict: false });
-    const plan = planner.plan.bind(planner);
-    const before: string[] = [];
-    const spy = jest.spyOn(planner, 'plan').mockImplementation(async (newsletter, only) => {
-      before.push((await state(newsletter.id)).status);
-      return plan(newsletter, only);
-    });
+  it('sends what the admin saved, although someone else edits it meanwhile', async () => {
     const controller = app.get(AdminNewsletterController, { strict: false });
     jest.spyOn(controller as any, 'mailConfigured').mockReturnValue(true);
+    const empty = await source
+      .getRepository(NewsletterList)
+      .save({ name: 'Nobody', kind: 'static' } as Partial<NewsletterList>);
     const form = {
       subject: 'Now',
       from_email: 'news@example.com',
@@ -109,14 +107,30 @@ describe('starting a newsletter', () => {
       status: 'sending',
     };
     const request = { user: { id: 1 } };
+    const segments = app.get(ContactSegmentResolverService, { strict: false });
+    const resolve = segments.resolveSendable.bind(segments);
+    const edits: Array<Promise<unknown>> = [];
+    const other = { ...form, subject: 'Other', status: 'draft', target_list_id: empty.id };
+    const spy = jest.spyOn(segments, 'resolveSendable').mockImplementation(async (target) => {
+      const [latest] = await source
+        .getRepository(Newsletter)
+        .find({ where: { subject: 'Now' }, order: { id: 'DESC' } });
+      edits.push(controller.update(request, latest.id, other).catch((error) => error));
+      await edits[edits.length - 1];
+      return resolve(target);
+    });
     const draft = await due();
-    await controller.store(request, form);
+    // The list it had before must not count.
+    await source.getRepository(Newsletter).update(draft.id, { target_list_id: empty.id });
     await controller.update(request, draft.id, form);
+    await controller.store(request, form);
     spy.mockRestore();
-    expect(before).toEqual(['draft', 'draft']);
-    const stored = await source.getRepository(Newsletter).find({ where: { subject: 'Now' } });
-    expect(stored).toHaveLength(2);
-    for (const { id } of stored) {
+    for (const edit of await Promise.all(edits)) {
+      expect(edit).toBeInstanceOf(UnprocessableEntityException);
+    }
+    const sent = await source.getRepository(Newsletter).find({ where: { subject: 'Now' } });
+    expect(sent).toHaveLength(2);
+    for (const { id } of sent) {
       expect(await state(id)).toEqual({ status: 'sending', deliveries: 2 });
     }
   });

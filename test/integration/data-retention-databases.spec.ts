@@ -201,8 +201,8 @@ describe.each(databases)('data retention purge on %s', (_name, options) => {
       // From before the delivery key.
       provider: 'ses',
       createdTicketId: expired.id,
-      parsedMessageId: '<unkeyed@x>',
-      parsedFrom: 'a@example.com',
+      parsedMessageId: ' <unkeyed@x>',
+      parsedFrom: 'A@Example.com ',
       outcome: 'ticket_created',
     } as Partial<InboundEmail>);
     await source

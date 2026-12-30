@@ -126,6 +126,21 @@ describe('checks on ticket actions', () => {
     expect(await change(done.id)).toBe(200);
   });
 
+  it('changes nothing for a macro that names a deleted department', async () => {
+    const target = await ticket();
+    const macro = await source.getRepository(Macro).save({
+      name: 'Gone',
+      scope: 'shared',
+      isActive: true,
+      actions: [
+        { type: 'department', value: '9999' },
+        { type: 'reply', value: 'Hello' },
+      ],
+    } as Partial<Macro>);
+    expect((await send(`macros/${macro.id}/execute/${target.id}`)).status).toBe(400);
+    expect(await source.getRepository(Reply).countBy({ ticketId: target.id })).toBe(0);
+  });
+
   it("does not run another agent's personal or an inactive macro", async () => {
     const target = await ticket();
     const macros = source.getRepository(Macro);
@@ -207,6 +222,20 @@ describe('checks on ticket actions', () => {
       notHelpfulCount: 0,
     });
     expect((await articles.findOneByOrFail({ id: draft.id })).helpfulCount).toBe(0);
+
+    // A vote whose row cannot be written still counts.
+    const full = await article('full', 'published');
+    await source.query(
+      `CREATE TRIGGER no_votes BEFORE INSERT ON escalated_sso_message_ids
+       BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
+    );
+    for (const helpful of [true, false]) {
+      expect((await rate(full.id, helpful)).status).toBe(201);
+    }
+    expect(await articles.findOneByOrFail({ id: full.id })).toMatchObject({
+      helpfulCount: 1,
+      notHelpfulCount: 0,
+    });
 
     // An install without SSO may never have created the table votes are kept in.
     await source.query('DROP TABLE escalated_sso_message_ids');

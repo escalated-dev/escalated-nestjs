@@ -187,7 +187,10 @@ export class KnowledgeBaseService {
     if (this.usedIds) {
       try {
         const until = Math.floor(Date.now() / 1000) + VOTE_MEMORY_SECONDS;
-        return await this.usedIds.claim('article_vote', key, until);
+        if (await this.usedIds.claim('article_vote', key, until)) return true;
+        // `claim` answers false for any failed insert, not only for a second vote.
+        if (await this.usedIds.pending('article_vote', key)) return false;
+        throw new Error('the vote could not be stored');
       } catch (error) {
         if (!this.votes.size) {
           this.logger.warn(

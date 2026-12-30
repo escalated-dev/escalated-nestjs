@@ -8,6 +8,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Macro } from '../entities/macro.entity';
+import { Department } from '../entities/department.entity';
 import { Ticket } from '../entities/ticket.entity';
 import { Reply } from '../entities/reply.entity';
 import { TicketStatus } from '../entities/ticket-status.entity';
@@ -22,6 +23,8 @@ const isMove = (action: Record<string, any>) =>
   action.type === 'department' || action.type === 'set_department';
 /** The department the macro leaves the ticket in: its last move counts. */
 const finalMove = (macro: Macro) => macro.actions.filter(isMove).pop();
+const departmentOf = (move: Record<string, any>) =>
+  move.value == null || move.value === '' ? null : Number(move.value);
 
 @Injectable()
 export class MacroService {
@@ -122,7 +125,13 @@ export class MacroService {
       }
     }
     const move = finalMove(macro);
-    const departmentId = move && Number(move.value);
+    const departmentId = move && departmentOf(move);
+    if (
+      departmentId != null &&
+      !(await this.ticketRepo.manager.getRepository(Department).existsBy({ id: departmentId }))
+    ) {
+      throw new BadRequestException('The department this macro names does not exist.');
+    }
     for (const action of macro.actions) {
       if (action.type !== 'assign' || action.value == null || action.value === '') continue;
       if (
@@ -165,7 +174,7 @@ export class MacroService {
       case 'department':
       case 'set_department': {
         // Through TicketService, which unassigns an agent who may not take it there.
-        const departmentId = Number(action.value);
+        const departmentId = departmentOf(action);
         if (this.tickets) await this.tickets.update(ticket.id, { departmentId }, userId);
         else await this.ticketRepo.update(ticket.id, { departmentId });
         break;

@@ -149,6 +149,9 @@ export async function postToPublicUrl(
         const chunks: Buffer[] = [];
         const done = (text: string) =>
           resolve({ status, ok: status >= 200 && status < 300, body: text });
+        // It has answered: losing the rest of the body does not undo that.
+        request.off('error', reject);
+        request.on('error', () => done(''));
         response.on('data', (chunk: Buffer) => chunks.push(chunk));
         response.on('end', () => done(Buffer.concat(chunks).toString('utf8')));
         response.on('error', () => done(''));

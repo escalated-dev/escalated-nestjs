@@ -23,23 +23,36 @@ export class NewsletterPlannerService {
   /**
    * Starts sending: the status `sending` and the deliveries are written
    * together, so nobody sees one without the other. With `only`, just if the
-   * newsletter still matches it.
+   * newsletter still matches it; false if it does not. `changes` are saved with
+   * the status, so the recipients belong to exactly what is sent.
    */
-  async plan(newsletter: Newsletter, only: FindOptionsWhere<Newsletter> = {}): Promise<void> {
-    const rows = await this.deliveriesFor(newsletter);
-    await this.newsletters.manager.transaction(async (manager) => {
-      const { affected } = await manager
-        .withRepository(this.newsletters)
-        .update({ ...only, id: newsletter.id }, { status: 'sending', summary_total: rows.length });
-      if (affected === 0) return;
+  async plan(
+    newsletter: Newsletter,
+    only: FindOptionsWhere<Newsletter> = {},
+    changes: Partial<Newsletter> = {},
+  ): Promise<boolean> {
+    return this.newsletters.manager.transaction(async (manager) => {
+      const newsletters = manager.withRepository(this.newsletters);
+      // First, so nobody changes the newsletter while its recipients are read.
+      const { affected } = await newsletters.update(
+        { ...only, id: newsletter.id },
+        { ...changes, status: 'sending' },
+      );
+      if (affected === 0) return false;
+      const rows = await this.deliveriesFor(newsletter, newsletters);
+      await newsletters.update(newsletter.id, { summary_total: rows.length });
       for (let i = 0; i < rows.length; i += 500) {
         await manager.withRepository(this.deliveries).insert(rows.slice(i, i + 500));
       }
+      return true;
     });
   }
 
-  private async deliveriesFor(newsletter: Newsletter): Promise<Partial<NewsletterDelivery>[]> {
-    const list = await this.newsletters
+  private async deliveriesFor(
+    newsletter: Newsletter,
+    newsletters: Repository<Newsletter>,
+  ): Promise<Partial<NewsletterDelivery>[]> {
+    const list = await newsletters
       .createQueryBuilder('n')
       .leftJoinAndSelect('n.targetList', 'list')
       .where('n.id = :id', { id: newsletter.id })

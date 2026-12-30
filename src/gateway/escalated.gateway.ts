@@ -142,10 +142,12 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
   }
 
   @SubscribeMessage('leave:ticket')
-  handleLeaveTicket(
+  async handleLeaveTicket(
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { ticketId: number },
-  ): void {
+  ): Promise<void> {
+    // After a join sent before it, which waits for the connection too.
+    if (!(await this.ready(client))) return;
     client.leave(`ticket:${data.ticketId}`);
   }
 
@@ -173,11 +175,13 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
   }
 
   @SubscribeMessage('leave:plugin')
-  handleLeavePlugin(
+  async handleLeavePlugin(
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { channel: string },
-  ): void {
+  ): Promise<void> {
     if (typeof data?.channel !== 'string' || !data.channel) return;
+    // After a join sent before it, which waits for the connection too.
+    if (!(await this.ready(client))) return;
     client.leave(`plugin.${data.channel}`);
   }
 
@@ -317,10 +321,12 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
   }
 
   @SubscribeMessage('leave:chat')
-  handleLeaveChat(
+  async handleLeaveChat(
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { sessionId: number },
-  ): void {
+  ): Promise<void> {
+    // After a join sent before it, which waits for the connection too.
+    if (!(await this.ready(client))) return;
     client.leave(`chat:${data.sessionId}`);
   }
 

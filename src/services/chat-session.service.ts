@@ -186,10 +186,10 @@ export class ChatSessionService {
     }
     if (
       toAgentId !== null &&
-      this.access?.enabled() &&
-      !(await this.access.allowsAgent(
-        toAgentId,
+      !(await this.ticketService.canTake(
         await this.ticketService.findById(session.ticketId),
+        toAgentId,
+        causerId,
         toDepartmentId ?? undefined,
       ))
     )

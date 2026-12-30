@@ -17,7 +17,7 @@ export const HANDLED_OUTCOMES: InboundEmailOutcome[] = [
 /** The unique key a message is recognized by when it is delivered again. */
 export function inboundDeliveryKey(sender: string | null, messageId: string): string {
   return createHash('sha256')
-    .update((sender ?? '') + '\0' + messageId)
+    .update((sender ?? '').trim().toLowerCase() + '\0' + messageId.trim())
     .digest('hex');
 }
 
