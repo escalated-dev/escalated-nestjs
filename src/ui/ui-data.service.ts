@@ -50,6 +50,7 @@ import {
   paginate,
   serializeActivity,
   serializeReply,
+  serializeCustomerTicketRow,
   serializeTicket,
   type UserDirectory,
 } from './serializers';
@@ -311,6 +312,15 @@ export class UiDataService {
     const serialized = await this.serializeTickets(rows);
     if (decorate) await decorate(rows, serialized);
     return paginate(serialized, total, page, perPage, path, filters);
+  }
+
+  /**
+   * The customer's own ticket list, with the fields its page shows, as
+   * Laravel's `CustomerTicketPayload::listItem`.
+   */
+  async customerTicketList(filters: Record<string, any>, userId: UserId, path: string) {
+    const list = await this.ticketList(filters, userId, path, { requesterId: userId });
+    return { ...list, data: list.data.map((row) => serializeCustomerTicketRow(row, userId)) };
   }
 
   /**

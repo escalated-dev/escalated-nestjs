@@ -208,9 +208,7 @@ export class AdminNewsletterController {
   async edit(@Req() req: any, @Param('newsletter', ParseIntPipe) newsletterId: number) {
     await this.permissions.require(req, 'newsletters.manage');
     const newsletter = await this.findNewsletter(newsletterId);
-    if (!['draft', 'scheduled'].includes(newsletter.status)) {
-      abort422('Only drafts and scheduled newsletters can be edited');
-    }
+    this.requireEditable(newsletter);
     return inertia('Escalated/Admin/Newsletters/Edit', {
       ...(await this.composeProps()),
       newsletter,
@@ -225,11 +223,22 @@ export class AdminNewsletterController {
   ) {
     await this.permissions.require(req, 'newsletters.manage');
     const newsletter = await this.findNewsletter(newsletterId);
+    this.requireEditable(newsletter);
     const data = await this.validateForm(body);
-    if (['scheduled', 'sending'].includes(data.status)) {
+    // A scheduled newsletter goes out as it stands, so changing one is as good
+    // as sending it.
+    if (newsletter.status !== 'draft' || ['scheduled', 'sending'].includes(data.status)) {
       await this.permissions.require(req, 'newsletters.send');
     }
-    await this.newsletters.update(newsletter.id, data);
+    // Only while it still has the status checked above: it may have been
+    // scheduled or started sending since.
+    const saved = await this.newsletters.update(
+      { id: newsletter.id, status: newsletter.status },
+      data,
+    );
+    if (saved.affected === 0) {
+      abort422('This newsletter was changed in the meantime. Reload it and try again.');
+    }
     if (data.status === 'sending') {
       await this.planner.plan({ ...newsletter, ...data });
     }
@@ -245,6 +254,12 @@ export class AdminNewsletterController {
     }
     await this.newsletters.delete(newsletter.id);
     return redirect('/admin/newsletters');
+  }
+
+  private requireEditable(newsletter: Newsletter): void {
+    if (!['draft', 'scheduled'].includes(newsletter.status)) {
+      abort422('Only drafts and scheduled newsletters can be edited');
+    }
   }
 
   private async composeProps(): Promise<Record<string, unknown>> {

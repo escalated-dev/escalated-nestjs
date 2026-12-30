@@ -1,5 +1,6 @@
-import { Controller, Get, Param, Query, Post, Body, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Query, Post, Body, Req, UseGuards } from '@nestjs/common';
 import { KnowledgeBaseService } from '../../services/knowledge-base.service';
+import { articleVoter } from '../../config/request-user';
 import { EscalatedCustomerKnowledgeBaseGuard } from '../../guards/escalated-route.guard';
 
 /**
@@ -32,8 +33,8 @@ export class CustomerKnowledgeBaseController {
   }
 
   @Post('articles/:id/rate')
-  async rateArticle(@Param('id') id: number, @Body('helpful') helpful: boolean) {
-    await this.kbService.rateArticle(id, helpful);
+  async rateArticle(@Param('id') id: number, @Body('helpful') helpful: boolean, @Req() req: any) {
+    await this.kbService.rateArticle(id, helpful, articleVoter(req));
     return { success: true };
   }
 }

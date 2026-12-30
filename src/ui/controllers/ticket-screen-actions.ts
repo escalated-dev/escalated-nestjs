@@ -219,6 +219,9 @@ export abstract class TicketScreenActions {
     if (agentId == null || agentId === '' || typeof agentId === 'object') {
       throw new UiValidationException({ agent_id: 'The agent id field is required.' });
     }
+    if (!(await this.tickets.canTake(ticket, agentId, userId))) {
+      throw new UiValidationException({ agent_id: 'That user cannot be assigned this ticket.' });
+    }
     const updated = await this.tickets.update(ticket.id, { assigneeId: agentId }, userId);
     return this.done(req, ticket.id, 'Ticket assigned.', { ticket: updated });
   }

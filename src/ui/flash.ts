@@ -16,7 +16,7 @@ export interface FlashState {
 
 const EMPTY: FlashState = { flash: {}, errors: {} };
 
-function cookies(request: any): Record<string, string> {
+export function cookies(request: any): Record<string, string> {
   const raw = String(request?.headers?.cookie ?? '');
   const found: Record<string, string> = {};
   for (const part of raw.split(';')) {

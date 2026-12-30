@@ -270,7 +270,7 @@ describe('knowledge base screens (ui.enabled)', () => {
       expect(res.status).toBe(404);
     });
 
-    it('records helpful feedback', async () => {
+    it('records helpful feedback, once per reader', async () => {
       const show = '/escalated/kb/reading-your-invoice';
       const res = await inertiaFetch(base, `${show}/feedback`, {
         as: 'customer',
@@ -285,7 +285,7 @@ describe('knowledge base screens (ui.enabled)', () => {
       await inertiaFetch(base, `${show}/feedback`, { as: 'customer', body: { helpful: false } });
       expect(
         await source.getRepository(KbArticle).findOneByOrFail({ id: invoices.id }),
-      ).toMatchObject({ helpfulCount: 1, notHelpfulCount: 1 });
+      ).toMatchObject({ helpfulCount: 1, notHelpfulCount: 0 });
     });
 
     it('names every route the knowledge base screens call', async () => {

@@ -440,7 +440,11 @@ export interface EscalatedModuleOptions {
   /** Max file upload size in bytes (default: 10MB) */
   maxFileSize?: number;
 
-  /** Allowed file types */
+  /**
+   * File types accepted from inbound mail: a type (`application/pdf`), a group
+   * (`image/*`) or an extension (`.docx`). A group leaves out markup and scripts
+   * such as HTML and SVG; name `image/svg+xml` or `.svg` to accept one.
+   */
   allowedFileTypes?: string[];
 
   /** Webhook retry attempts (default: 3) */

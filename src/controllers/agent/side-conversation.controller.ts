@@ -31,21 +31,28 @@ export class AgentSideConversationController {
 
   @Post(':id/replies')
   async addReply(
+    @Param('ticketId', ParseIntPipe) ticketId: number,
     @Param('id', ParseIntPipe) id: number,
     @Body('body') body: string,
     @Req() req: any,
   ) {
     const userId = requireUserId(req);
-    return this.sideConversationService.addReply(id, userId, body);
+    return this.sideConversationService.addReply(id, userId, body, ticketId);
   }
 
   @Post(':id/close')
-  async close(@Param('id', ParseIntPipe) id: number) {
-    return this.sideConversationService.close(id);
+  async close(
+    @Param('ticketId', ParseIntPipe) ticketId: number,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    return this.sideConversationService.close(id, ticketId);
   }
 
   @Post(':id/reopen')
-  async reopen(@Param('id', ParseIntPipe) id: number) {
-    return this.sideConversationService.reopen(id);
+  async reopen(
+    @Param('ticketId', ParseIntPipe) ticketId: number,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    return this.sideConversationService.reopen(id, ticketId);
   }
 }

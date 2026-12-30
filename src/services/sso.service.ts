@@ -19,6 +19,9 @@ export class SsoException extends Error {
   }
 }
 
+/** A valid SAML response to a request that another browser started, or whose cookie was not sent. */
+export class SsoOtherBrowserException extends SsoException {}
+
 export interface SsoIdentity {
   email: string;
   name: string;
@@ -182,6 +185,11 @@ export class SsoService {
    * SAML_REQUEST_TTL.
    */
   async samlLoginUrl(request: any): Promise<string> {
+    return (await this.samlStart(request)).url;
+  }
+
+  /** `samlLoginUrl` with the request's ID, which the browser that starts it must keep. */
+  async samlStart(request: any): Promise<{ url: string; id: string }> {
     const config = await this.config();
     this.idpKey(config.sso_certificate);
     const idpUrl = config.sso_login_url.trim();
@@ -205,7 +213,7 @@ export class SsoService {
     const query = new URLSearchParams({
       SAMLRequest: deflateRawSync(Buffer.from(xml, 'utf8')).toString('base64'),
     });
-    return idpUrl + (idpUrl.includes('?') ? '&' : '?') + query.toString();
+    return { url: idpUrl + (idpUrl.includes('?') ? '&' : '?') + query.toString(), id };
   }
 
   samlMetadata(request: any): string {
@@ -226,9 +234,15 @@ export class SsoService {
    * signed XML); Issuer is `sso_entity_id`; Audience names our SP entity ID;
    * Destination and the bearer Recipient are our ACS URL; the validity
    * windows hold (clock skew); InResponseTo names a pending request (or
-   * IdP-initiated sign-in is on); and the assertion ID is new.
+   * IdP-initiated sign-in is on); and the assertion ID is new. With
+   * `startedHere`, a request this browser did not start is refused with an
+   * SsoOtherBrowserException, which leaves the request and assertion unused.
    */
-  async validateSamlResponse(request: any, samlResponse: string): Promise<SsoIdentity> {
+  async validateSamlResponse(
+    request: any,
+    samlResponse: string,
+    startedHere?: (requestId: string) => boolean,
+  ): Promise<SsoIdentity> {
     const config = await this.config();
     const key = this.idpKey(config.sso_certificate);
     const entityId = config.sso_entity_id.trim();
@@ -276,6 +290,13 @@ export class SsoService {
     }
     const inResponseTo = confirmation.inResponseTo ?? outer;
     if (inResponseTo) {
+      if (
+        startedHere &&
+        !startedHere(inResponseTo) &&
+        (await this.messageIds.pending('saml_request', inResponseTo))
+      ) {
+        throw new SsoOtherBrowserException('SAML refused: this browser did not start the sign-in.');
+      }
       if (!(await this.messageIds.consume('saml_request', inResponseTo))) {
         throw new SsoException(
           `SAML refused: InResponseTo [${inResponseTo}] is not a pending request.`,

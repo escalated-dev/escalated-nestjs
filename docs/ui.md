@@ -336,8 +336,10 @@ Admin (`adminGuard`):
   `/settings/data-retention` - `Admin/Settings/DataRetention` (with
   `purgePreview`; the scheduler applies the periods daily at 03:30 through
   `DataRetentionService`: a closed ticket past its period is deleted with its
-  rows, attachment rows and audit logs past theirs are deleted, and so are
-  expired guest verification codes; every period defaults to `never`);
+  rows and the stored copies of its inbound emails, attachments and audit logs
+  past theirs are deleted, and so are expired guest verification codes;
+  attachment files are deleted by the configured storages that have a `delete`,
+  as `LocalFileAttachmentStorage` does; every period defaults to `never`);
   `/settings/email` - `Admin/Settings/EmailSettings` (`email_addresses`,
   `default_reply_address`; stored only, outbound mail does not read them;
   plus the `notifyAgentsByEmail` / `notifyRequestersByEmail` props, saved from

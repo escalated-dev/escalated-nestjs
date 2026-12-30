@@ -1,4 +1,10 @@
-import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Macro } from '../entities/macro.entity';
@@ -9,6 +15,8 @@ import { UserId } from '../config/user-id-column';
 import { findStatusBySlugOrId } from './status-lookup';
 import { solvedTimestamps } from '../entities/status-category';
 import { TicketService } from './ticket.service';
+import { AccessControlService } from '../access/access-control.service';
+import { macroActionPermissions } from '../access/route-permissions';
 
 @Injectable()
 export class MacroService {
@@ -20,6 +28,7 @@ export class MacroService {
     @InjectRepository(Reply)
     private readonly replyRepo: Repository<Reply>,
     @Optional() private readonly tickets?: TicketService,
+    @Optional() private readonly access?: AccessControlService,
   ) {}
 
   async findAll(userId?: UserId): Promise<Macro[]> {
@@ -57,10 +66,17 @@ export class MacroService {
     await this.macroRepo.remove(macro);
   }
 
+  /**
+   * Applies a macro for the user. Every action is checked first, so a macro
+   * with one they may not take, or an assignee who cannot take the ticket,
+   * changes nothing.
+   */
   async execute(macroId: number, ticketId: number, userId: UserId): Promise<Ticket> {
     const macro = await this.findById(macroId);
     const ticket = await this.ticketRepo.findOne({ where: { id: ticketId } });
     if (!ticket) throw new NotFoundException(`Ticket #${ticketId} not found`);
+
+    await this.authorize(macro, ticket, userId);
 
     for (const action of macro.actions) {
       await this.executeAction(ticket, action, userId);
@@ -73,6 +89,29 @@ export class MacroService {
       where: { id: ticketId },
       relations: { status: true, tags: true },
     });
+  }
+
+  private async authorize(macro: Macro, ticket: Ticket, userId: UserId): Promise<void> {
+    if (this.access?.enabled()) {
+      const granted = await this.access.userPermissions(userId);
+      const statuses = this.ticketRepo.manager.getRepository(TicketStatus);
+      for (const action of macro.actions) {
+        const required = await macroActionPermissions(action, {
+          status: (value) => findStatusBySlugOrId(statuses, value),
+        });
+        for (const slug of required) {
+          if (!granted.includes(slug)) {
+            throw new ForbiddenException(`You do not have the required permission: ${slug}`);
+          }
+        }
+      }
+    }
+    for (const action of macro.actions) {
+      if (action.type !== 'assign' || action.value == null || action.value === '') continue;
+      if (this.tickets && !(await this.tickets.canTake(ticket, action.value, userId))) {
+        throw new BadRequestException('That user cannot be assigned this ticket.');
+      }
+    }
   }
 
   private async executeAction(

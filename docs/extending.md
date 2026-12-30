@@ -185,7 +185,14 @@ widget chat visitor token); anything else is disconnected. Without
 `websocketAuth`, `userResolver(handshakeRequest)` or a `user` set on the
 handshake request by your socket middleware is used. New tickets, queue, SLA and
 assignment events go to agents only, internal notes never reach guest or
-customer sockets, and guest tokens are never broadcast.
+customer sockets, and guest tokens are never broadcast. Customers and guests
+get only the fields their own pages show, without the assignee, metadata or
+SLA data, and no `ticket:updated` when nothing they can see changed.
+
+With two-factor on, a staff user who has it enabled counts as a customer on the
+socket until the handshake's session has passed the challenge. The session is
+the one your session middleware puts on the Socket.IO engine, or Escalated's
+own cookie. Reconnect after the challenge.
 
 Plugins broadcast through the same gateway with `ctx.broadcast`: `toUser`
 reaches that user's sockets, `toTicket` the sockets in the ticket's room that

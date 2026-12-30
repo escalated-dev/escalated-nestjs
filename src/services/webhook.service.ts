@@ -5,7 +5,11 @@ import { OnEvent } from '@nestjs/event-emitter';
 import * as crypto from 'crypto';
 import { Webhook } from '../entities/webhook.entity';
 import { WebhookDelivery } from '../entities/webhook-delivery.entity';
-import { assertPublicWebhookUrl, UnsafeWebhookUrlError } from './webhook-url-safety';
+import {
+  assertPublicWebhookUrl,
+  postToPublicUrl,
+  UnsafeWebhookUrlError,
+} from './webhook-url-safety';
 import { canonicalEvents } from '../events/event-names';
 
 /**
@@ -122,7 +126,6 @@ export class WebhookService {
 
   async dispatch(webhook: Webhook, eventName: string, payload: any): Promise<WebhookDelivery> {
     const payloadStr = JSON.stringify({ event: eventName, data: payload, timestamp: new Date() });
-    const signature = this.sign(payloadStr, webhook.secret);
 
     const delivery = await this.deliveryRepo.save({
       webhookId: webhook.id,
@@ -133,23 +136,10 @@ export class WebhookService {
 
     // Attempt delivery
     try {
-      // Checked again at send time: DNS may have changed since the URL was saved.
-      await assertPublicWebhookUrl(webhook.url);
-      const response = await fetch(webhook.url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Escalated-Signature': signature,
-          'X-Escalated-Event': eventName,
-        },
-        body: payloadStr,
-        // A redirect could lead to an address the check above refuses.
-        redirect: 'manual',
-        signal: AbortSignal.timeout(10000),
-      });
+      const response = await this.post(webhook, eventName, payloadStr);
 
       delivery.responseStatus = response.status;
-      delivery.responseBody = await response.text().catch(() => '');
+      delivery.responseBody = response.body;
       delivery.status = response.ok ? 'success' : 'failed';
       delivery.attempts = 1;
 
@@ -191,22 +181,10 @@ export class WebhookService {
       if (!webhook || !webhook.isActive) continue;
 
       try {
-        await assertPublicWebhookUrl(webhook.url);
-        const signature = this.sign(delivery.payload, webhook.secret);
-        const response = await fetch(webhook.url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Escalated-Signature': signature,
-            'X-Escalated-Event': delivery.event,
-          },
-          body: delivery.payload,
-          redirect: 'manual',
-          signal: AbortSignal.timeout(10000),
-        });
+        const response = await this.post(webhook, delivery.event, delivery.payload);
 
         delivery.responseStatus = response.status;
-        delivery.responseBody = await response.text().catch(() => '');
+        delivery.responseBody = response.body;
         delivery.status = response.ok ? 'success' : 'failed';
         delivery.attempts += 1;
 
@@ -238,20 +216,9 @@ export class WebhookService {
 
     delivery.attempts = (delivery.attempts ?? 0) + 1;
     try {
-      await assertPublicWebhookUrl(webhook.url);
-      const response = await fetch(webhook.url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Escalated-Signature': this.sign(delivery.payload, webhook.secret),
-          'X-Escalated-Event': delivery.event,
-        },
-        body: delivery.payload,
-        redirect: 'manual',
-        signal: AbortSignal.timeout(10000),
-      });
+      const response = await this.post(webhook, delivery.event, delivery.payload);
       delivery.responseStatus = response.status;
-      delivery.responseBody = await response.text().catch(() => '');
+      delivery.responseBody = response.body;
       delivery.status = response.ok ? 'success' : 'failed';
     } catch (error) {
       delivery.status = 'failed';
@@ -282,6 +249,19 @@ export class WebhookService {
       }
       throw error;
     }
+  }
+
+  /** The URL is checked again at send time: DNS may have changed since it was saved. */
+  private post(webhook: Webhook, event: string, payload: string) {
+    return postToPublicUrl(
+      webhook.url,
+      {
+        'Content-Type': 'application/json',
+        'X-Escalated-Signature': this.sign(payload, webhook.secret),
+        'X-Escalated-Event': event,
+      },
+      payload,
+    );
   }
 
   private sign(payload: string, secret: string): string {

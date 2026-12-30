@@ -20,6 +20,12 @@ export class SsoMessageIdsService {
     await this.ids.insert({ kind, messageId, expiresAt });
   }
 
+  /** Whether a remembered ID is still waiting to be consumed. */
+  async pending(kind: string, messageId: string): Promise<boolean> {
+    if (!messageId || messageId.length > 191) return false;
+    return this.ids.existsBy({ kind, messageId, expiresAt: MoreThan(now()) });
+  }
+
   /** Removes an unexpired remembered ID: true only the first time. */
   async consume(kind: string, messageId: string): Promise<boolean> {
     if (!messageId || messageId.length > 191) return false;

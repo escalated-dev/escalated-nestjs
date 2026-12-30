@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Attachment downloads are always saved as a file, never shown in the browser, with `X-Content-Type-Options: nosniff`. Types other than PDF, GIF, JPEG, PNG, WebP and plain text are sent as `application/octet-stream`.
+- Inbound mail attachments: `image/*` and `text/*` in `allowedFileTypes` no longer cover HTML, SVG, XML, CSS and scripts, and executable extensions are always refused. Name an exact type or extension, such as `image/svg+xml`, to keep one.
+- The customer ticket JSON (list, detail, create and reply) has named fields only. Staff activity, internal fields and tickets of other customers are left out.
+- Realtime events for customers and guests carry only the fields their pages show, and changes they cannot see are not sent. A staff user with two-factor gets staff events only on a connection whose session has passed the challenge.
+- An admin can create an API token for another user only if that user holds no permission the admin lacks (with roles & permissions on). The JSON endpoint creates tokens only for the caller.
+- Only draft and scheduled newsletters can be changed, and changing a scheduled one needs `newsletters.send`.
+- A SAML sign-in completes only in the browser that started it.
+- SSO refuses an email that matches several users in different letter case when it looks them up in `userEntity`.
+- Newsletter click links redirect only to addresses the newsletter links to. New links are signed. Links in mail already sent work as long as the newsletter still contains them; others show a short page.
+- Webhooks connect to the address that was checked, without looking the host name up again.
+- Contact names are escaped in ticket and signup mail.
+- Tickets and chats can be assigned only to staff who can see the ticket: by `ticketAccess.resolveUser`, or else an active agent profile. Without either, nothing changes.
+- With roles & permissions on, a macro needs the permission of each of its actions. If one action is not allowed, the macro changes nothing.
+- Side conversations and ticket links can be changed only through a ticket they belong to.
+
+### Fixed
+
+- Data retention also deletes the files of deleted attachments and, with a closed ticket, the stored copies of its inbound emails. Files are deleted by storages with the new optional `delete(path)`, which `LocalFileAttachmentStorage` has.
+- Of two agents accepting a chat at the same moment, only one gets it.
+- Knowledge base feedback counts once per article for each signed-in user, or each client address when the request has no `req.user`, and only on published articles.
+
+### Upgrading
+
+- Clients that read `assigneeId`, `metadata`, SLA fields, staff user IDs or `activities` from the customer JSON or from customer sockets no longer find them there. `activities` is an empty list.
+- With two-factor on, staff sockets need the session at the handshake: your session middleware on the Socket.IO engine, or Escalated's own cookie. Without it, enrolled staff get only customer events. Reconnect after the challenge.
+- If users exist whose emails differ only in letter case, merge them before they sign in through SSO.
+- An `AttachmentStorage` of your own keeps working. Add `delete(path)` if data retention should delete its files. Files of attachments deleted earlier are not found again and need a manual cleanup.
+- Behind a proxy, set Express's `trust proxy`. Otherwise all readers without `req.user` share one address and one vote per article.
+
 ## [1.2.21] - 2026-12-30
 
 ### Security

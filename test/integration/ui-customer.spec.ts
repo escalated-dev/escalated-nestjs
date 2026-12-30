@@ -1,6 +1,14 @@
 import { INestApplication } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { Department, Reply, SatisfactionRating, Ticket, TicketStatus } from '../../src/entities';
+import {
+  Department,
+  Reply,
+  SatisfactionRating,
+  Ticket,
+  TicketActivity,
+  TicketLink,
+  TicketStatus,
+} from '../../src/entities';
 import {
   AGENT,
   apiFetch,
@@ -80,6 +88,96 @@ describe('customer screens (ui.enabled)', () => {
 
       const json = await apiFetch(base, '/escalated/customer/tickets', asCustomer);
       expect(await json.json()).toHaveProperty('total');
+    });
+
+    it('sends only the fields a customer may see', async () => {
+      const ticket = await makeTicket({
+        subject: 'Fields',
+        assigneeId: AGENT,
+        slaPolicyId: 5,
+        metadata: { internal: 'secret-meta' },
+      });
+      await source
+        .getRepository(Reply)
+        .save({ ticketId: ticket.id, userId: AGENT, body: 'Answer', type: 'reply' });
+
+      const screen = await page(base, '/escalated/customer/tickets?search=Fields', asCustomer);
+      const [row] = screen.props.tickets.data;
+      expect(row).toMatchObject({
+        reference: ticket.referenceNumber,
+        last_reply_author: 'Support',
+      });
+      for (const key of ['assigned_to', 'latest_reply', 'snoozed_until', 'description'])
+        expect(row).not.toHaveProperty(key);
+      expect(row.assignee).toEqual({ name: 'Support' });
+
+      const { data } = await (
+        await apiFetch(base, '/escalated/customer/tickets', asCustomer)
+      ).json();
+      const listed = data.find((t: any) => t.id === ticket.id);
+      expect(listed).toMatchObject({ subject: 'Fields', last_reply_author: 'Support' });
+      for (const key of ['assigneeId', 'metadata', 'slaPolicyId', 'guestAccessToken', 'contactId'])
+        expect(listed).not.toHaveProperty(key);
+    });
+  });
+
+  describe('the customer ticket JSON', () => {
+    const show = async (ticket: Ticket) =>
+      (await apiFetch(base, `/escalated/customer/tickets/${ticket.id}`, asCustomer)).json();
+
+    it('leaves out staff data, staff activity and other customers’ linked tickets', async () => {
+      const ticket = await makeTicket({ assigneeId: AGENT, metadata: { note: 'secret-meta' } });
+      const mine = await makeTicket({ subject: 'My other one' });
+      const theirs = await makeTicket({ subject: 'Private matter', requesterId: 999 });
+      await source
+        .getRepository(TicketLink)
+        .save([
+          { ticketId: ticket.id, linkedTicketId: mine.id, linkType: 'related' } as any,
+          { ticketId: theirs.id, linkedTicketId: ticket.id, linkType: 'related' } as any,
+        ]);
+      await source.getRepository(TicketActivity).save({
+        ticketId: ticket.id,
+        userId: AGENT,
+        action: 'internal_note_added',
+        description: 'Internal note added',
+      });
+      const replies = source.getRepository(Reply);
+      await replies.save([
+        { ticketId: ticket.id, userId: CUSTOMER, body: 'Hello', type: 'reply' },
+        { ticketId: ticket.id, userId: AGENT, body: 'Answer', type: 'reply', metadata: { a: 1 } },
+        { ticketId: ticket.id, userId: AGENT, body: 'Hidden', type: 'note', isInternal: true },
+      ]);
+
+      const body = await show(ticket);
+      expect(body.activities).toEqual([]);
+      expect(body.ticket.related_tickets.map((t: any) => t.subject)).toEqual(['My other one']);
+      for (const key of ['assigneeId', 'metadata', 'guestAccessToken', 'slaPolicyId'])
+        expect(body.ticket).not.toHaveProperty(key);
+      expect(body.replies.map((r: any) => [r.body, r.userId])).toEqual([
+        ['Hello', CUSTOMER],
+        ['Answer', null],
+      ]);
+      expect(body.replies[1]).not.toHaveProperty('metadata');
+      expect(JSON.stringify(body)).not.toMatch(/secret-meta|Private matter|Hidden/);
+    });
+
+    it('answers a new ticket and a new reply with public fields too', async () => {
+      const created = await (
+        await apiFetch(base, '/escalated/customer/tickets', {
+          ...asCustomer,
+          body: { subject: 'New', description: 'Text' },
+        })
+      ).json();
+      expect(created).toMatchObject({ subject: 'New', requesterId: CUSTOMER });
+      expect(created).not.toHaveProperty('guestAccessToken');
+      const reply = await (
+        await apiFetch(base, `/escalated/customer/tickets/${created.id}/replies`, {
+          ...asCustomer,
+          body: { body: 'More' },
+        })
+      ).json();
+      expect(reply).toMatchObject({ body: 'More', userId: CUSTOMER });
+      expect(reply).not.toHaveProperty('emailMessageId');
     });
   });
 

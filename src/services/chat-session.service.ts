@@ -142,7 +142,15 @@ export class ChatSessionService {
     session.status = 'active';
     session.acceptedAt = new Date();
 
-    const saved = await this.chatSessionRepo.save(session);
+    // Only while it still waits: of two agents accepting at once, one gets it.
+    const { affected } = await this.chatSessionRepo.update(
+      { id: session.id, status: 'waiting' },
+      { agentId, status: 'active', acceptedAt: session.acceptedAt },
+    );
+    if (affected === 0) {
+      throw new BadRequestException('Chat session is not in a waiting state.');
+    }
+    const saved = await this.findById(sessionId);
 
     this.eventEmitter.emit(ESCALATED_EVENTS.CHAT_ACCEPTED, {
       session: saved,

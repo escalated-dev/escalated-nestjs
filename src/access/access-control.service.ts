@@ -80,24 +80,39 @@ export class AccessControlService {
 
   /** Every permission slug the user's role grants; [] without one. */
   async userPermissions(userId: UserId | null | undefined): Promise<string[]> {
-    if (!present(userId)) return [];
     try {
-      const profile = await this.profiles.findOne({
-        where: { userId: comparableUserId(userId) },
-      });
-      if (!profile?.roleId) return [];
-      const roles = await this.roles.find({
-        where: { id: In([profile.roleId]) },
-        relations: { permissions: true },
-      });
-      const slugs = new Set<string>();
-      for (const role of roles)
-        for (const permission of role.permissions ?? []) slugs.add(permission.slug);
-      return [...slugs].sort();
+      return await this.readPermissions(userId);
     } catch (error) {
       this.logger.warn(`Could not read permissions: ${(error as Error)?.message}`);
       return [];
     }
+  }
+
+  private async readPermissions(userId: UserId | null | undefined): Promise<string[]> {
+    if (!present(userId)) return [];
+    const profile = await this.profiles.findOne({
+      where: { userId: comparableUserId(userId) },
+    });
+    if (!profile?.roleId) return [];
+    const roles = await this.roles.find({
+      where: { id: In([profile.roleId]) },
+      relations: { permissions: true },
+    });
+    const slugs = new Set<string>();
+    for (const role of roles)
+      for (const permission of role.permissions ?? []) slugs.add(permission.slug);
+    return [...slugs].sort();
+  }
+
+  /**
+   * The permissions `ownerId` holds and `userId` lacks, which `userId` must
+   * not gain by acting as them; [] while the switch is off. Throws when they
+   * cannot be read.
+   */
+  async permissionsBeyond(userId: UserId | null, ownerId: UserId): Promise<string[]> {
+    if (!this.enabled()) return [];
+    const held = await this.readPermissions(userId);
+    return (await this.readPermissions(ownerId)).filter((slug) => !held.includes(slug));
   }
 
   /** Whether the user may do what the permission covers; always true while the switch is off. */

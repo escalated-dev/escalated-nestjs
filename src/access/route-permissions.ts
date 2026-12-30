@@ -267,7 +267,7 @@ export interface RequestFacts {
   status: (value: unknown) => Promise<StatusRef | null>;
 }
 
-async function closing(value: unknown, facts: RequestFacts): Promise<string[]> {
+async function closing(value: unknown, facts: Pick<RequestFacts, 'status'>): Promise<string[]> {
   if (value === undefined || value === null || value === '') return [];
   if (typeof value === 'string' && CLOSING_STATUSES.includes(value)) return ['ticket.close'];
   const status = await facts.status(value);
@@ -275,6 +275,39 @@ async function closing(value: unknown, facts: RequestFacts): Promise<string[]> {
   return CLOSING_STATUSES.includes(String(status.slug)) || status.category === 'solved'
     ? ['ticket.close']
     : [];
+}
+
+/** Macro actions, under their old and new names, and the permission each needs. */
+const MACRO_ACTIONS: Record<string, string[]> = {
+  ...Object.fromEntries(
+    [
+      'status',
+      'priority',
+      'tags',
+      'department',
+      'set_status',
+      'set_priority',
+      'set_department',
+    ].map((type) => [type, EDIT]),
+  ),
+  assign: ['ticket.assign'],
+  reply: ['reply.create'],
+  add_reply: ['reply.create'],
+  note: ['reply.create_internal'],
+  add_note: ['reply.create_internal'],
+};
+
+/** The slugs a macro action needs, as on its own route. */
+export async function macroActionPermissions(
+  action: Record<string, any>,
+  facts: Pick<RequestFacts, 'status'>,
+): Promise<string[]> {
+  const type = String(action?.type ?? '');
+  const required = [...(MACRO_ACTIONS[type] ?? [])];
+  if (type === 'status' || type === 'set_status') {
+    required.push(...(await closing(action.value, facts)));
+  }
+  return required;
 }
 
 function internalReply(body: any): boolean {

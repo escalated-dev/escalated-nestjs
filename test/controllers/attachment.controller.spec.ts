@@ -92,7 +92,29 @@ describe('AttachmentController', () => {
 
     expect(res.set).toHaveBeenCalledWith({
       'Content-Type': 'application/pdf',
-      'Content-Disposition': 'inline; filename="badname.pdf"',
+      'Content-Disposition': 'attachment; filename="badname.pdf"',
+      'X-Content-Type-Options': 'nosniff',
     });
   });
+
+  it.each(['text/html', 'image/svg+xml', 'application/xhtml+xml; charset=utf-8', '', null])(
+    'downloads a file stored as %p as plain bytes',
+    async (mimeType) => {
+      const filePath = join(mkdtempSync(join(tmpdir(), 'esc-attachment-controller-')), 'x');
+      writeFileSync(filePath, '<script>alert(1)</script>');
+      const res = makeResponse();
+
+      await makeController({ fileName: 'Größe.html', filePath, mimeType }).download(
+        1,
+        res,
+        agentRequest,
+      );
+
+      expect(res.set).toHaveBeenCalledWith({
+        'Content-Type': 'application/octet-stream',
+        'Content-Disposition': `attachment; filename="Gr__e.html"; filename*=UTF-8''Gr%C3%B6%C3%9Fe.html`,
+        'X-Content-Type-Options': 'nosniff',
+      });
+    },
+  );
 });

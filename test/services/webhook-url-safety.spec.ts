@@ -2,6 +2,8 @@ import { BadRequestException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { lookup } from 'dns/promises';
+import { EventEmitter } from 'events';
+import https from 'https';
 import { WebhookService } from '../../src/services/webhook.service';
 import { Webhook } from '../../src/entities/webhook.entity';
 import { WebhookDelivery } from '../../src/entities/webhook-delivery.entity';
@@ -21,6 +23,7 @@ describe('WebhookService URL safety', () => {
   let deliveryRepo: Record<string, jest.Mock>;
   let failedDeliveries: any[];
   let fetchMock: jest.SpyInstance;
+  let requestMock: jest.SpyInstance;
 
   const storedWebhook = (url: string) => ({
     id: 1,
@@ -38,6 +41,23 @@ describe('WebhookService URL safety', () => {
     fetchMock = jest
       .spyOn(globalThis, 'fetch')
       .mockImplementation(async () => new Response('ok', { status: 200 }));
+    // Never the network: answers 302, as a host trying to redirect the request.
+    requestMock = jest.spyOn(https, 'request').mockImplementation(((
+      _url: unknown,
+      _options: unknown,
+      answer: (response: unknown) => void,
+    ) =>
+      Object.assign(new EventEmitter(), {
+        end: () => {
+          const response = Object.assign(new EventEmitter(), {
+            statusCode: 302,
+            headers: { location: 'http://127.0.0.1/' },
+          });
+          answer(response);
+          response.emit('data', Buffer.from('moved'));
+          response.emit('end');
+        },
+      })) as any);
     failedDeliveries = [];
 
     webhookRepo = {
@@ -69,6 +89,7 @@ describe('WebhookService URL safety', () => {
 
   afterEach(() => {
     fetchMock.mockRestore();
+    requestMock.mockRestore();
   });
 
   describe('when saving', () => {
@@ -174,16 +195,46 @@ describe('WebhookService URL safety', () => {
     });
 
     it('does not follow redirects', async () => {
+      const delivery = await service.dispatch(
+        storedWebhook('https://hooks.example.com/escalated') as Webhook,
+        'ticket.created',
+        {},
+      );
+
+      expect(requestMock).toHaveBeenCalledTimes(1);
+      expect(delivery).toMatchObject({
+        status: 'failed',
+        responseStatus: 302,
+        responseBody: 'moved',
+      });
+      await service.dispatch(storedWebhook('https://1.1.1.1/x') as Webhook, 'ticket.created', {});
+      expect(fetchMock).toHaveBeenCalledWith(
+        'https://1.1.1.1/x',
+        expect.objectContaining({ redirect: 'manual' }),
+      );
+    });
+
+    it('connects to the address it checked, without a second lookup', async () => {
+      lookupMock
+        .mockResolvedValueOnce([{ address: '93.184.216.34', family: 4 }])
+        .mockResolvedValue([{ address: '127.0.0.1', family: 4 }]);
       await service.dispatch(
         storedWebhook('https://hooks.example.com/escalated') as Webhook,
         'ticket.created',
         {},
       );
 
-      expect(fetchMock).toHaveBeenCalledWith(
-        'https://hooks.example.com/escalated',
-        expect.objectContaining({ redirect: 'manual' }),
-      );
+      expect(fetchMock).not.toHaveBeenCalled();
+      const [url, options] = requestMock.mock.calls[0];
+      expect(String(url)).toBe('https://hooks.example.com/escalated');
+      const resolved = jest.fn();
+      options.lookup('hooks.example.com', {}, resolved);
+      options.lookup('hooks.example.com', { all: true }, resolved);
+      expect(resolved.mock.calls).toEqual([
+        [null, '93.184.216.34', 4],
+        [null, [{ address: '93.184.216.34', family: 4 }]],
+      ]);
+      expect(lookupMock).toHaveBeenCalledTimes(1);
     });
 
     it('does not retry into a private address', async () => {
@@ -207,9 +258,9 @@ describe('WebhookService URL safety', () => {
 
       await service.retryFailedDeliveries(3);
 
-      expect(fetchMock).toHaveBeenCalledWith(
-        'https://hooks.example.com/escalated',
-        expect.objectContaining({ redirect: 'manual' }),
+      expect(requestMock).toHaveBeenCalledTimes(1);
+      expect(deliveryRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 9, attempts: 2, responseStatus: 302 }),
       );
     });
   });

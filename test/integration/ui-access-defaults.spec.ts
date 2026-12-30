@@ -146,6 +146,20 @@ describe('SSO defaults on a host with no hooks', () => {
     expect(await userOrNull(new Browser(w.base))).toBeNull();
   });
 
+  it('signs in nobody when two users share the email in different letter case', async () => {
+    for (const userEntity of [HostUser, 'host_users']) {
+      w = await world({ userEntity, session: { secret: 'escalated-session-key' } });
+      await alice(w);
+      await w.source.getRepository(HostUser).save({ email: 'alice@example.test', name: 'Other' });
+      const b = new Browser(w.base);
+      const res = await b.fetch(`/escalated/sso/jwt/callback?jwt=${token('alice@example.test')}`);
+      expect(res.status).toBe(403);
+      expect(await userOrNull(b)).toBeNull();
+      await w.app.close();
+      w = undefined;
+    }
+  });
+
   it('accepts userEntity as a table name', async () => {
     w = await world({ userEntity: 'host_users', session: { secret: 'escalated-session-key' } });
     const user = await alice(w);

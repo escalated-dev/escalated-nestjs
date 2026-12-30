@@ -18,6 +18,16 @@ import { Server, Socket } from 'socket.io';
 import { ESCALATED_EVENTS } from '../events/escalated.events';
 import { UserId } from '../config/user-id-column';
 import type { AgentNotificationItem } from '../services/agent-notifications.service';
+import { accessFeatureEnabled } from '../access/access-features';
+import { loadEscalatedSession } from '../access/escalated-session.middleware';
+import { TwoFactorGate } from '../access/two-factor-gate';
+import { twoFactorPassed } from '../access/two-factor-session';
+import {
+  publicChanges,
+  publicChatSession,
+  publicReply,
+  publicTicket,
+} from '../services/public-ticket';
 
 /** Payload fields that grant access and must never be broadcast. */
 const SECRET_FIELDS = [
@@ -31,6 +41,11 @@ const SECRET_FIELDS = [
 interface DeliveryOptions {
   /** Only agent/admin sockets receive it (internal notes, queues, new tickets). */
   staffOnly?: boolean;
+  /**
+   * What a requester or guest gets instead of the staff payload, or null for
+   * nothing. Required for every event whose payload holds an entity.
+   */
+  forRequester?: (ticket: Ticket | null) => Record<string, unknown> | null;
 }
 
 /**
@@ -47,7 +62,11 @@ interface DeliveryOptions {
  *
  * Deliveries are re-checked per socket: new tickets, queue events, SLA and
  * assignment events go to agents only, internal notes never reach guest or
- * customer sockets, and guest tokens are stripped from every payload.
+ * customer sockets, and guest tokens are stripped from every payload. Requesters
+ * and guests get named public fields only (`services/public-ticket.ts`).
+ *
+ * While two-factor is on, a staff user counts as staff only once the handshake
+ * request's session has passed the challenge, as on the staff routes.
  */
 @WebSocketGateway({
   namespace: '/escalated',
@@ -62,6 +81,7 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
   constructor(
     @Optional() private readonly access?: TicketAccess,
     @Optional() private readonly guestAccess?: GuestAccessService,
+    @Optional() private readonly twoFactor?: TwoFactorGate,
   ) {}
 
   async handleConnection(client: Socket): Promise<void> {
@@ -76,6 +96,11 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
       if (userId == null && !client.data.escalatedGuestToken && !client.data.escalatedChatToken) {
         client.disconnect(true);
         return;
+      }
+      if (userId != null && accessFeatureEnabled(this.access?.options, 'two_factor')) {
+        await loadEscalatedSession(client.request, this.access!.options);
+        client.data.escalatedTwoFactorPassed =
+          !!(client.request as any).apiToken || twoFactorPassed(client.request, userId);
       }
     } catch {
       client.disconnect(true);
@@ -159,7 +184,8 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     if ('userId' in to) {
       for (const client of sockets) {
         const id = client.data?.escalatedUserId;
-        if (id != null && String(id) === String(to.userId)) client.emit(event, safe);
+        if (id == null || String(id) !== String(to.userId)) continue;
+        if (!(await this.twoFactorPending(client))) client.emit(event, safe);
       }
       return;
     }
@@ -200,10 +226,16 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
   handleTicketUpdated(event: any): void {
     const ticketId = event.ticket?.id;
     if (ticketId) {
-      this.emitScoped(`ticket:${ticketId}`, 'ticket:updated', {
-        ticket: event.ticket,
-        changes: event.changes,
-      });
+      const changes = publicChanges(event.changes);
+      this.emitScoped(
+        `ticket:${ticketId}`,
+        'ticket:updated',
+        { ticket: event.ticket, changes: event.changes },
+        {
+          forRequester: () =>
+            Object.keys(changes).length ? { ticket: publicTicket(event.ticket), changes } : null,
+        },
+      );
     }
   }
 
@@ -215,7 +247,13 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
         `ticket:${ticketId}`,
         'ticket:reply',
         { reply: event.reply, ticketId },
-        { staffOnly: isInternalReply(event.reply) },
+        {
+          staffOnly: isInternalReply(event.reply),
+          forRequester: (ticket) => ({
+            reply: publicReply(event.reply, ticket?.requesterId),
+            ticketId,
+          }),
+        },
       );
     }
   }
@@ -292,10 +330,12 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
   handleChatAccepted(event: any): void {
     const sessionId = event.session?.id;
     if (sessionId) {
-      this.emitScoped(`chat:${sessionId}`, 'chat:accepted', {
-        session: event.session,
-        agentId: event.agentId,
-      });
+      this.emitScoped(
+        `chat:${sessionId}`,
+        'chat:accepted',
+        { session: event.session, agentId: event.agentId },
+        { forRequester: () => ({ session: publicChatSession(event.session) }) },
+      );
     }
   }
 
@@ -307,7 +347,16 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
         `chat:${sessionId}`,
         'chat:message',
         { reply: event.reply, sessionId },
-        { staffOnly: isInternalReply(event.reply) },
+        {
+          staffOnly: isInternalReply(event.reply),
+          forRequester: () => ({
+            reply: publicReply(
+              event.reply,
+              event.authorType === 'visitor' ? event.reply?.userId : null,
+            ),
+            sessionId,
+          }),
+        },
       );
     }
   }
@@ -316,9 +365,12 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
   handleChatEnded(event: any): void {
     const sessionId = event.session?.id;
     if (sessionId) {
-      this.emitScoped(`chat:${sessionId}`, 'chat:ended', {
-        session: event.session,
-      });
+      this.emitScoped(
+        `chat:${sessionId}`,
+        'chat:ended',
+        { session: event.session },
+        { forRequester: () => ({ session: publicChatSession(event.session) }) },
+      );
     }
   }
 
@@ -337,7 +389,31 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     return id == null || id === '' ? null : id;
   }
 
+  /**
+   * The user behind a socket. Staff who have not passed two-factor are only
+   * the requester of their own tickets.
+   */
   private async socketActor(client: { data: any }): Promise<TicketActor | null> {
+    const actor = await this.resolveActor(client);
+    if (!actor || (!actor.isAgent && !actor.isAdmin)) return actor;
+    if (!accessFeatureEnabled(this.access?.options, 'two_factor')) return actor;
+    try {
+      const passed = client.data?.escalatedTwoFactorPassed === true;
+      if (await this.twoFactor?.satisfied(actor.id, passed)) return actor;
+    } catch (error) {
+      this.logger.warn(`Two-factor could not be checked: ${(error as Error).message}`);
+    }
+    return { id: actor.id, isAgent: false, isAdmin: false };
+  }
+
+  /** Staff who still have to pass two-factor. */
+  private async twoFactorPending(client: { data: any }): Promise<boolean> {
+    if (!accessFeatureEnabled(this.access?.options, 'two_factor')) return false;
+    const actor = await this.resolveActor(client);
+    return !!actor && (actor.isAgent || actor.isAdmin) && !(await this.isStaff(client));
+  }
+
+  private async resolveActor(client: { data: any }): Promise<TicketActor | null> {
     const id = client.data?.escalatedUserId;
     if (id == null || !this.access) return null;
     if (!this.access.options.ticketAccess?.resolveUser) {
@@ -440,13 +516,20 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     const ticket = ticketId ? await this.findTicket(ticketId) : null;
     for (const client of sockets) {
       if (room && !client.rooms.has(room)) continue;
-      if (options.staffOnly && !(await this.isStaff(client))) continue;
+      const staff = await this.isStaff(client);
+      if (options.staffOnly && !staff) continue;
       const allowed = ticketId
         ? await this.socketCanSee(client, ticket)
         : payload.sessionId
           ? await this.socketCanSeeChat(client, payload.sessionId)
           : false;
-      if (allowed) client.emit(event, safe);
+      if (!allowed) continue;
+      if (staff || !options.forRequester) {
+        client.emit(event, safe);
+        continue;
+      }
+      const seen = options.forRequester(ticket);
+      if (seen) client.emit(event, seen);
     }
   }
 }

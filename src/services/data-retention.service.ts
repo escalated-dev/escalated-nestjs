@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, LessThan, LessThanOrEqual, Not, Repository } from 'typeorm';
+import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
 import { Attachment } from '../entities/attachment.entity';
 import { AuditLog } from '../entities/audit-log.entity';
 import { ChatSession } from '../entities/chat-session.entity';
@@ -19,6 +20,7 @@ import { TicketStatus } from '../entities/ticket-status.entity';
 import { TicketSubjectLink } from '../entities/ticket-subject-link.entity';
 import { Ticket } from '../entities/ticket.entity';
 import { WorkflowLog } from '../entities/workflow-log.entity';
+import { ATTACHMENT_STORAGE, type AttachmentStorage } from './email/attachment-downloader.service';
 import { SettingsService } from './settings.service';
 
 /** What one purge run deleted, or on a dry run would delete. */
@@ -65,15 +67,21 @@ export function retentionDays(setting: string | null | undefined): number | null
  * Tickets have no soft delete here, so a closed ticket (status `closed`) past
  * its period is deleted outright, with every row that points at it; Laravel's
  * 30-day grace period and `--force` do not apply. Attachment rows past their
- * period are deleted (their files are the host's: the package stores only the
- * path). Expired guest verification codes are deleted. The scheduler runs it
+ * period are deleted. The files of deleted attachments go too, through each
+ * configured storage that has a `delete`; other files are the host's. Expired guest verification codes are deleted. The scheduler runs it
  * daily.
  */
 @Injectable()
 export class DataRetentionService {
+  private readonly logger = new Logger(DataRetentionService.name);
+
   constructor(
     private readonly settings: SettingsService,
     @InjectRepository(Ticket) private readonly tickets: Repository<Ticket>,
+    @Optional()
+    @Inject(ESCALATED_OPTIONS)
+    private readonly options?: EscalatedModuleOptions,
+    @Optional() @Inject(ATTACHMENT_STORAGE) private readonly storage?: AttachmentStorage,
   ) {}
 
   private get manager(): EntityManager {
@@ -152,13 +160,16 @@ export class DataRetentionService {
         for (;;) {
           const ids = await this.expiredTicketIds(this.manager, ticketCutoff, BATCH);
           if (!ids.length) break;
-          await this.manager.transaction((manager) => this.deleteTickets(manager, ids));
+          const paths = await this.manager.transaction((manager) =>
+            this.deleteTickets(manager, ids),
+          );
+          await this.deleteFiles(paths);
         }
       }
     }
 
-    const attachments = await this.purgeBefore(Attachment, 'retention_attachments', now, dryRun);
-    const auditLogs = await this.purgeBefore(AuditLog, 'retention_audit_logs', now, dryRun);
+    const attachments = await this.purgeAttachments(now, dryRun);
+    const auditLogs = await this.purgeAuditLogs(now, dryRun);
 
     const codes = this.manager.getRepository(GuestVerification);
     const expired = { expiresAt: LessThanOrEqual(now) };
@@ -168,15 +179,61 @@ export class DataRetentionService {
     return { dryRun, closedTickets, attachments, auditLogs, guestVerifications };
   }
 
-  private async purgeBefore(
-    entity: typeof Attachment | typeof AuditLog,
-    key: string,
-    now: Date,
-    dryRun: boolean,
-  ): Promise<number> {
-    const cutoff = await this.cutoff(key, now);
+  private async purgeAttachments(now: Date, dryRun: boolean): Promise<number> {
+    const cutoff = await this.cutoff('retention_attachments', now);
     if (!cutoff) return 0;
-    const repo = this.manager.getRepository<Attachment | AuditLog>(entity);
+    const repo = this.manager.getRepository(Attachment);
+    const where = { createdAt: LessThan(cutoff) };
+    const count = await repo.count({ where });
+    while (!dryRun) {
+      const rows = await repo.find({
+        select: { id: true, filePath: true },
+        where,
+        order: { id: 'ASC' },
+        take: BATCH,
+      });
+      if (!rows.length) break;
+      await repo.delete({ id: In(rows.map((row) => row.id)) });
+      await this.deleteFiles(rows.map((row) => row.filePath));
+    }
+    return count;
+  }
+
+  /**
+   * Removes stored files no attachment names any more. The rows are already
+   * gone, so a file that cannot be removed is logged with its path.
+   */
+  private async deleteFiles(paths: string[]): Promise<void> {
+    const inbound = this.options?.inbound;
+    const storages = new Set(
+      [
+        inbound?.imap?.attachmentStorage,
+        inbound?.postmark?.attachmentStorage,
+        inbound?.mailgun?.attachmentStorage,
+        inbound?.ses?.attachmentStorage,
+        this.options?.importAttachmentStorage,
+        this.storage,
+      ].filter((storage) => storage?.delete),
+    );
+    if (!storages.size) return;
+    for (const path of new Set(paths.filter(Boolean))) {
+      if (await this.manager.getRepository(Attachment).existsBy({ filePath: path })) continue;
+      for (const storage of storages) {
+        try {
+          await storage!.delete!(path);
+        } catch (error) {
+          this.logger.warn(
+            `Could not delete the attachment file ${path} (${storage!.name}): ${(error as Error)?.message}`,
+          );
+        }
+      }
+    }
+  }
+
+  private async purgeAuditLogs(now: Date, dryRun: boolean): Promise<number> {
+    const cutoff = await this.cutoff('retention_audit_logs', now);
+    if (!cutoff) return 0;
+    const repo = this.manager.getRepository(AuditLog);
     const where = { createdAt: LessThan(cutoff) };
     const count = await repo.count({ where });
     if (!dryRun && count > 0) await repo.delete(where);
@@ -186,10 +243,10 @@ export class DataRetentionService {
   /**
    * Deletes the tickets and every row that points at them, children first
    * (SQLite enforces the foreign keys, and some have no cascade). Tickets merged
-   * into one of them are kept and unlinked; inbound emails keep their record
-   * without the ticket.
+   * into one of them are kept and unlinked; the stored copies of the emails
+   * they were made from go with them. Returns the paths of their attachments.
    */
-  private async deleteTickets(manager: EntityManager, ids: number[]): Promise<void> {
+  private async deleteTickets(manager: EntityManager, ids: number[]): Promise<string[]> {
     const replyIds = (
       await manager
         .getRepository(Reply)
@@ -201,6 +258,10 @@ export class DataRetentionService {
         .find({ select: { id: true }, where: { ticketId: In(ids) } })
     ).map((conversation) => conversation.id);
 
+    const files = await manager.getRepository(Attachment).find({
+      select: { id: true, filePath: true },
+      where: [{ ticketId: In(ids) }, ...(replyIds.length ? [{ replyId: In(replyIds) }] : [])],
+    });
     await manager.getRepository(Attachment).delete({ ticketId: In(ids) });
     if (replyIds.length) await manager.getRepository(Attachment).delete({ replyId: In(replyIds) });
     if (sideConversationIds.length) {
@@ -233,15 +294,12 @@ export class DataRetentionService {
       .where(`${manager.connection.driver.escape('ticketId')} IN (:...ids)`, { ids })
       .execute();
     await manager.getRepository(Reply).delete({ ticketId: In(ids) });
-    await manager
-      .getRepository(InboundEmail)
-      .update({ matchedTicketId: In(ids) }, { matchedTicketId: null });
-    await manager
-      .getRepository(InboundEmail)
-      .update({ createdTicketId: In(ids) }, { createdTicketId: null });
+    await manager.getRepository(InboundEmail).delete({ matchedTicketId: In(ids) });
+    await manager.getRepository(InboundEmail).delete({ createdTicketId: In(ids) });
     await manager.getRepository(Ticket).update({ mergedIntoTicketId: In(ids), id: Not(In(ids)) }, {
       mergedIntoTicketId: null,
     } as never);
     await manager.getRepository(Ticket).delete({ id: In(ids) });
+    return files.map((file) => file.filePath);
   }
 }

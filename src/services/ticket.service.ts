@@ -368,8 +368,37 @@ export class TicketService {
     return { data, total };
   }
 
+  /**
+   * Whether the ticket may be assigned to the user: staff, by
+   * `ticketAccess.resolveUser` or else an active agent profile, who can see
+   * the ticket. `actorId`, already admitted as staff, may take it themselves.
+   * An install with neither has nothing to check against.
+   */
+  async canTake(ticket: Pick<Ticket, 'id'>, agentId: UserId, actorId?: UserId): Promise<boolean> {
+    if (this.access?.enabled() && !(await this.access.allowsAgent(agentId, ticket))) return false;
+    if (actorId != null && String(actorId) === String(agentId)) return true;
+    if (this.access?.options.ticketAccess?.resolveUser) {
+      const user = await this.access.resolveUser(agentId).catch(() => null);
+      return !!user && (user.isAgent || user.isAdmin);
+    }
+    const [profile] = await this.agentProfileRepo.find({
+      where: { userId: comparableUserId(agentId) },
+      take: 1,
+    });
+    if (profile) return profile.isActive !== false;
+    return (await this.agentProfileRepo.find({ take: 1 })).length === 0;
+  }
+
   async update(id: number, dto: UpdateTicketDto, userId: UserId): Promise<Ticket> {
     const ticket = await this.findById(id);
+    if (
+      dto.assigneeId != null &&
+      dto.assigneeId !== '' &&
+      String(dto.assigneeId) !== String(ticket.assigneeId ?? '') &&
+      !(await this.canTake(ticket, dto.assigneeId, userId))
+    ) {
+      throw new BadRequestException('That user cannot be assigned this ticket.');
+    }
     // Checked before anything is written; omitting them changes nothing.
     const customValues = await this.checkCustomFields(dto, false);
     const changes: Record<string, any> = {};
@@ -713,10 +742,12 @@ export class TicketService {
   }
 
   /**
-   * Fetch related (linked) tickets with their reference, subject, and status.
+   * Fetch related (linked) tickets with their reference, subject, and status:
+   * all of them, or only those of `requesterId`.
    */
   async getRelatedTickets(
     ticketId: number,
+    requesterId?: UserId,
   ): Promise<{ id: number; referenceNumber: string; subject: string; status: string }[]> {
     const links = await this.ticketLinkRepo.find({
       where: [{ ticketId }, { linkedTicketId: ticketId }],
@@ -727,7 +758,10 @@ export class TicketService {
     const relatedIds = links.map((l) => (l.ticketId === ticketId ? l.linkedTicketId : l.ticketId));
 
     const tickets = await this.ticketRepo.find({
-      where: { id: In(relatedIds) },
+      where: {
+        id: In(relatedIds),
+        ...(requesterId === undefined ? {} : { requesterId: comparableUserId(requesterId) }),
+      },
       relations: { status: true },
       select: { id: true, referenceNumber: true, subject: true, statusId: true },
     });

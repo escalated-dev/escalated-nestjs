@@ -1,0 +1,165 @@
+import { INestApplication } from '@nestjs/common';
+import { DataSource } from 'typeorm';
+import {
+  AgentProfile,
+  KbArticle,
+  Macro,
+  Permission,
+  Reply,
+  Role,
+  SideConversation,
+  SideConversationReply,
+  Ticket,
+  TicketLink,
+  TicketStatus,
+} from '../../src/entities';
+import { seedRolesAndPermissions } from '../../src/access/permission-seed';
+import { apiFetch, bootUi, CUSTOMER } from './ui-harness';
+
+jest.setTimeout(120000);
+
+const LIMITED = 21;
+const COLLEAGUE = 22;
+const INACTIVE = 23;
+
+/** Ticket actions over real HTTP and SQLite, with roles & permissions on. */
+describe('checks on ticket actions', () => {
+  let app: INestApplication;
+  let source: DataSource;
+  let base: string;
+  let open: TicketStatus;
+  let seq = 0;
+
+  const ticket = () =>
+    source.getRepository(Ticket).save({
+      referenceNumber: `TA-${++seq}`,
+      subject: `Ticket ${seq}`,
+      description: 'x',
+      priority: 'low',
+      channel: 'web',
+      requesterId: CUSTOMER,
+      statusId: open.id,
+    } as Partial<Ticket>);
+  const fresh = (id: number) => source.getRepository(Ticket).findOneByOrFail({ id });
+  const send = (path: string, body: unknown = {}, method = 'POST') =>
+    apiFetch(base, `/escalated/agent/${path}`, {
+      as: 'agent',
+      body,
+      method,
+      headers: { 'x-requested-with': 'XMLHttpRequest' },
+    });
+
+  beforeAll(async () => {
+    ({ app, source, base } = await bootUi({ access: { rolesPermissions: true } }));
+    await seedRolesAndPermissions(source.manager);
+    const statuses = source.getRepository(TicketStatus);
+    open = await statuses.save({ name: 'Open', slug: 'open', isDefault: true });
+    await statuses.save({ name: 'Closed', slug: 'closed', isClosed: true });
+    const slugs = ['ticket.view', 'ticket.edit', 'ticket.assign', 'macro.view', 'reply.create'];
+    const role = await source.getRepository(Role).save({
+      name: 'Limited',
+      slug: 'limited',
+      permissions: await source
+        .getRepository(Permission)
+        .find({ where: slugs.map((slug) => ({ slug })) }),
+    });
+    const profiles = source.getRepository(AgentProfile);
+    await profiles.save({ userId: LIMITED, roleId: role.id } as Partial<AgentProfile>);
+    await profiles.save({ userId: COLLEAGUE } as Partial<AgentProfile>);
+    await profiles.save({ userId: INACTIVE, isActive: false } as Partial<AgentProfile>);
+  });
+
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  it('assigns tickets only to staff', async () => {
+    const target = await ticket();
+    for (const id of [CUSTOMER, INACTIVE]) {
+      expect((await send(`tickets/${target.id}/assign`, { agent_id: id })).status).toBe(422);
+      expect((await send(`tickets/${target.id}`, { assigneeId: id }, 'PUT')).status).toBe(400);
+    }
+    expect((await fresh(target.id)).assigneeId).toBeNull();
+
+    expect((await send(`tickets/${target.id}/assign`, { agent_id: COLLEAGUE })).status).toBe(200);
+    expect((await fresh(target.id)).assigneeId).toBe(COLLEAGUE);
+    expect((await send(`tickets/${target.id}`, { assigneeId: LIMITED }, 'PUT')).status).toBe(200);
+  });
+
+  it("applies a macro only with every action's permission, and changes nothing otherwise", async () => {
+    const target = await ticket();
+    const run = async (...actions: Array<Record<string, unknown>>) => {
+      const macro = await source.getRepository(Macro).save({
+        name: `Macro ${++seq}`,
+        scope: 'shared',
+        isActive: true,
+        actions: [{ type: 'priority', value: 'urgent' }, ...actions],
+      } as Partial<Macro>);
+      return [
+        (await send(`macros/${macro.id}/execute/${target.id}`)).status,
+        (await send(`tickets/${target.id}/macro`, { macro_id: macro.id })).status,
+      ];
+    };
+
+    expect(await run({ type: 'note', value: 'x' })).toEqual([403, 403]);
+    expect(await run({ type: 'add_note', value: 'x' })).toEqual([403, 403]);
+    expect(await run({ type: 'status', value: 'closed' })).toEqual([403, 403]);
+    expect(await run({ type: 'assign', value: CUSTOMER })).toEqual([400, 400]);
+    expect((await fresh(target.id)).priority).toBe('low');
+    expect(await source.getRepository(Reply).countBy({ ticketId: target.id })).toBe(0);
+
+    expect((await run({ type: 'reply', value: 'Hello' }))[0]).toBe(201);
+    expect((await fresh(target.id)).priority).toBe('urgent');
+  });
+
+  it('changes side conversations and links only through a ticket they belong to', async () => {
+    const [own, other, third] = [await ticket(), await ticket(), await ticket()];
+    const aside = await source.getRepository(SideConversation).save({
+      ticketId: own.id,
+      subject: 'aside',
+      createdBy: 1,
+    } as Partial<SideConversation>);
+    const link = await source.getRepository(TicketLink).save({
+      ticketId: own.id,
+      linkedTicketId: third.id,
+      linkType: 'related',
+    } as Partial<TicketLink>);
+
+    for (const action of ['replies', 'close', 'reopen']) {
+      const path = `side-conversations/${aside.id}/${action}`;
+      expect((await send(`tickets/${other.id}/${path}`, { body: 'x' })).status).toBe(404);
+    }
+    expect(await source.getRepository(SideConversationReply).count()).toBe(0);
+    expect((await send(`tickets/${own.id}/side-conversations/${aside.id}/close`)).status).toBe(201);
+
+    const links = source.getRepository(TicketLink);
+    expect((await send(`tickets/${other.id}/links/${link.id}`, {}, 'DELETE')).status).toBe(404);
+    expect(await links.existsBy({ id: link.id })).toBe(true);
+    expect((await send(`tickets/${third.id}/links/${link.id}`, {}, 'DELETE')).status).toBe(204);
+  });
+
+  it("counts a reader's vote on a published article once", async () => {
+    const articles = source.getRepository(KbArticle);
+    const article = (slug: string, status: string) =>
+      articles.save({ title: slug, slug, content: 'x', status } as Partial<KbArticle>);
+    const published = await article('published', 'published');
+    const draft = await article('draft', 'draft');
+    const rate = (id: number, helpful: boolean, user = CUSTOMER) =>
+      apiFetch(base, `/escalated/customer/kb/articles/${id}/rate`, {
+        as: 'customer',
+        headers: { 'x-user': String(user) },
+        body: { helpful },
+      });
+
+    for (const helpful of [true, true, false]) {
+      expect((await rate(published.id, helpful)).status).toBe(201);
+    }
+    expect((await rate(draft.id, true)).status).toBe(404);
+
+    expect(await articles.findOneByOrFail({ id: published.id })).toMatchObject({
+      helpfulCount: 1,
+      notHelpfulCount: 0,
+    });
+    expect((await articles.findOneByOrFail({ id: draft.id })).helpfulCount).toBe(0);
+  });
+});

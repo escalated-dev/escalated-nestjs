@@ -18,6 +18,7 @@ import {
 import { TicketService } from '../../services/ticket.service';
 import { ReplyService } from '../../services/reply.service';
 import { SatisfactionRatingService } from '../../services/satisfaction-rating.service';
+import type { Reply } from '../../entities/reply.entity';
 import { CreateTicketDto } from '../../dto/create-ticket.dto';
 import { CreateReplyDto } from '../../dto/create-reply.dto';
 import { EscalatedCustomerGuard } from '../../guards/escalated-route.guard';
@@ -27,6 +28,7 @@ import { EscalatedUi } from '../../ui/inertia.interceptor';
 import { wantsPage } from '../../ui/request';
 import { routeUrl } from '../../ui/routes';
 import { UiDataService } from '../../ui/ui-data.service';
+import { publicReply, publicTicket } from '../../services/public-ticket';
 import { customerFilters } from '../../ui/controllers/customer-ui.controller';
 
 /**
@@ -63,20 +65,20 @@ export class CustomerTicketController {
     if (this.ui && wantsPage(this.options, req)) {
       const filters = customerFilters(req.query ?? {});
       return inertia('Escalated/Customer/Index', {
-        tickets: await this.ui.ticketList(
+        tickets: await this.ui.customerTicketList(
           { ...filters, page: req.query?.page },
           userId,
           routeUrl('escalated.customer.tickets.index'),
-          { requesterId: userId },
         ),
         filters,
       });
     }
 
-    return this.ticketService.findAll({
+    const { data, total } = await this.ticketService.findAll({
       requesterId: userId,
       page: page || 1,
     });
+    return { data: data.map(publicTicket), total };
   }
 
   @Get(':id')
@@ -96,31 +98,40 @@ export class CustomerTicketController {
       });
     }
 
-    const [replies, activities, chatContext, requesterTicketCount, relatedTickets] =
-      await Promise.all([
-        this.replyService.findByTicketId(id, false), // No internal notes
-        this.ticketService.getActivitiesWithHumanDates(id),
-        this.ticketService.getChatContext(id),
-        this.ticketService.getRequesterTicketCount(ticket.requesterId),
-        this.ticketService.getRelatedTickets(id),
-      ]);
+    const [replies, chatContext, requesterTicketCount, relatedTickets] = await Promise.all([
+      this.replyService.findByTicketId(id, false), // No internal notes
+      this.ticketService.getChatContext(id),
+      this.ticketService.getRequesterTicketCount(ticket.requesterId),
+      this.ticketService.getRelatedTickets(id, userId),
+    ]);
 
     // Exclude internal notes from chat messages for customer views
-    const chatMessages = (chatContext?.chat_messages ?? []).filter((m) => !m.isInternal);
+    const visible = (reply: Reply) => !reply.isInternal && reply.type !== 'note';
+    const chatMessages = (chatContext?.chat_messages ?? []).filter(visible);
+    const chat = chatContext?.chat_metadata;
 
     return {
       ticket: {
-        ...ticket,
+        ...publicTicket(ticket),
         chat_session_id: chatContext?.chat_session_id ?? null,
         chat_started_at: chatContext?.chat_started_at ?? null,
-        chat_messages: chatMessages,
-        chat_metadata: chatContext?.chat_metadata ?? null,
+        chat_messages: chatMessages.map((reply) => publicReply(reply, userId)),
+        chat_metadata: chat
+          ? {
+              visitor_name: chat.visitor_name,
+              visitor_email: chat.visitor_email,
+              status: chat.status,
+              accepted_at: chat.accepted_at,
+              ended_at: chat.ended_at,
+            }
+          : null,
         requester_ticket_count: requesterTicketCount,
         related_tickets: relatedTickets,
         custom_fields: await this.ticketService.customFieldValues(id),
       },
-      replies,
-      activities,
+      replies: replies.filter(visible).map((reply) => publicReply(reply, userId)),
+      // Staff history; kept as an empty list for clients that read it.
+      activities: [],
     };
   }
 
@@ -130,7 +141,9 @@ export class CustomerTicketController {
     if (!userId) throw new ForbiddenException();
 
     dto.channel = dto.channel || 'web';
-    return this.ticketService.create(dto, userId, { customFieldsRequired: true });
+    return publicTicket(
+      await this.ticketService.create(dto, userId, { customFieldsRequired: true }),
+    );
   }
 
   @Post(':id/replies')
@@ -150,7 +163,7 @@ export class CustomerTicketController {
     // Customers can't create internal notes
     dto.isInternal = false;
     dto.type = 'reply';
-    return this.replyService.create(id, dto, userId);
+    return publicReply(await this.replyService.create(id, dto, userId), userId);
   }
 
   @Post(':id/rate')
