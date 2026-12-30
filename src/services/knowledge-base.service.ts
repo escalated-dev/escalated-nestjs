@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { KbCategory } from '../entities/kb-category.entity';
@@ -10,8 +10,14 @@ import { containsPattern, likeContains } from './like-pattern';
 /** How long a reader's vote on an article is remembered. */
 const VOTE_MEMORY_SECONDS = 365 * 86_400;
 
+/** Votes remembered in the process while the table for them is missing. */
+const MAX_VOTES_IN_MEMORY = 10_000;
+
 @Injectable()
 export class KnowledgeBaseService {
+  private readonly logger = new Logger(KnowledgeBaseService.name);
+  private readonly votes = new Set<string>();
+
   constructor(
     @InjectRepository(KbCategory)
     private readonly categoryRepo: Repository<KbCategory>,
@@ -155,10 +161,7 @@ export class KnowledgeBaseService {
     const article = await this.findArticleById(id);
     if (article.status !== 'published') throw new NotFoundException('Article not found');
     const key = createHash('sha256').update(`${article.id}|${voter}`).digest('hex');
-    if (voter && this.usedIds) {
-      const until = Math.floor(Date.now() / 1000) + VOTE_MEMORY_SECONDS;
-      if (!(await this.usedIds.claim('article_vote', key, until))) return;
-    }
+    if (voter && !(await this.claimVote(key))) return;
     try {
       await this.articleRepo.update(
         article.id,
@@ -168,9 +171,38 @@ export class KnowledgeBaseService {
       );
     } catch (error) {
       // Not counted, so the reader may try again.
-      if (voter) await this.usedIds?.consume('article_vote', key);
+      this.votes.delete(key);
+      if (voter) await this.usedIds?.consume('article_vote', key).catch(() => false);
       throw error;
     }
+  }
+
+  /**
+   * True for a reader's first vote. Votes are kept in
+   * `escalated_sso_message_ids`; an install without SSO may not have that
+   * table, and then this process remembers the latest ones.
+   */
+  private async claimVote(key: string): Promise<boolean> {
+    if (this.votes.has(key)) return false;
+    if (this.usedIds) {
+      try {
+        const until = Math.floor(Date.now() / 1000) + VOTE_MEMORY_SECONDS;
+        return await this.usedIds.claim('article_vote', key, until);
+      } catch (error) {
+        if (!this.votes.size) {
+          this.logger.warn(
+            `Article votes are remembered only in memory, because escalated_sso_message_ids cannot be used: ${(error as Error)?.message}`,
+          );
+        }
+        // Another request with the same vote may have been here meanwhile.
+        if (this.votes.has(key)) return false;
+      }
+    }
+    if (this.votes.size >= MAX_VOTES_IN_MEMORY) {
+      this.votes.delete(this.votes.values().next().value!);
+    }
+    this.votes.add(key);
+    return true;
   }
 
   // Public endpoint for widget

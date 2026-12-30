@@ -18,6 +18,9 @@ import { TicketService } from './ticket.service';
 import { AccessControlService } from '../access/access-control.service';
 import { macroActionPermissions } from '../access/route-permissions';
 
+const isMove = (action: Record<string, any>) =>
+  action.type === 'department' || action.type === 'set_department';
+
 @Injectable()
 export class MacroService {
   constructor(
@@ -85,7 +88,9 @@ export class MacroService {
 
     await this.authorize(macro, ticket, userId);
 
-    for (const action of macro.actions) {
+    // Department changes come last: they may take the ticket out of the user's sight.
+    const moves = macro.actions.filter(isMove);
+    for (const action of [...macro.actions.filter((action) => !isMove(action)), ...moves]) {
       await this.executeAction(ticket, action, userId);
     }
 
@@ -113,9 +118,14 @@ export class MacroService {
         }
       }
     }
+    const move = macro.actions.filter(isMove).pop();
+    const departmentId = move && Number(move.value);
     for (const action of macro.actions) {
       if (action.type !== 'assign' || action.value == null || action.value === '') continue;
-      if (this.tickets && !(await this.tickets.canTake(ticket, action.value, userId))) {
+      if (
+        this.tickets &&
+        !(await this.tickets.canTake(ticket, action.value, userId, departmentId))
+      ) {
         throw new BadRequestException('That user cannot be assigned this ticket.');
       }
     }

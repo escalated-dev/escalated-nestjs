@@ -10,7 +10,15 @@ import type { UserId } from '../config/user-id-column';
  */
 
 /** Ticket changes a requester may see, in `ticket:updated`. */
-const PUBLIC_CHANGES = ['subject', 'description', 'status', 'statusId', 'priority', 'departmentId'];
+const PUBLIC_CHANGES = [
+  'subject',
+  'description',
+  'status',
+  'statusId',
+  'priority',
+  'departmentId',
+  'tags',
+];
 
 export function publicTicket(ticket: Ticket) {
   return {

@@ -3,6 +3,8 @@ import { DataSource, In, Not } from 'typeorm';
 import { bootEscalatedModule } from './boot-escalated-module';
 import { TicketAccess, validateTicketAccess } from '../../src/config/ticket-access';
 import { WIDGET_EMBED_ORIGIN } from '../../src/config/widget-embed';
+import { ChatSessionService } from '../../src/services/chat-session.service';
+import { MacroService } from '../../src/services/macro.service';
 import { TicketService } from '../../src/services/ticket.service';
 import { TicketSubjectService } from '../../src/services/ticket-subject.service';
 import { AutomationService } from '../../src/services/automation.service';
@@ -20,6 +22,7 @@ import {
   TicketLink,
   SlaPolicy,
   ChatSession,
+  Macro,
 } from '../../src/entities';
 
 jest.setTimeout(60000);
@@ -199,6 +202,93 @@ describe('configurable ticket access over HTTP', () => {
       await chats.delete({ id: In([hiddenChat.id, visibleChat.id]) });
       await source.getRepository(Reply).delete({ ticketId: visible.id });
     }
+  });
+
+  describe('assigning a ticket', () => {
+    const [OWN_AGENT, OTHER_AGENT, INACTIVE, ADMIN] = [51, 52, 53, 9];
+    let seq = 0;
+    const inOwn = () =>
+      source.getRepository(Ticket).save({
+        referenceNumber: `ASSIGN-${++seq}`,
+        subject: 'Assign',
+        description: 'x',
+        requesterId: 2,
+        departmentId: visible.departmentId,
+      } as Partial<Ticket>);
+    const fresh = (id: number) => source.getRepository(Ticket).findOneByOrFail({ id });
+
+    beforeAll(async () => {
+      const profiles = source.getRepository(AgentProfile);
+      const [own, other] = [{ id: visible.departmentId }, { id: hidden.departmentId }] as any;
+      await profiles.save({ userId: OWN_AGENT, departments: [own] });
+      await profiles.save({ userId: OTHER_AGENT, departments: [other] });
+      await profiles.save({ userId: INACTIVE, isActive: false, departments: [own, other] });
+    });
+
+    it('judges the assignee by the department the ticket moves to', async () => {
+      const tickets = app.get(TicketService);
+      const target = await inOwn();
+      const moved = (assigneeId: number, departmentId?: number | null) =>
+        tickets.update(target.id, { assigneeId, departmentId } as any, ADMIN);
+      await expect(moved(OTHER_AGENT)).rejects.toThrow('cannot be assigned');
+      await expect(moved(OWN_AGENT, hidden.departmentId)).rejects.toThrow('cannot be assigned');
+      await expect(moved(OWN_AGENT, null)).rejects.toThrow('cannot be assigned');
+      await moved(OTHER_AGENT, hidden.departmentId);
+      expect(await fresh(target.id)).toMatchObject({
+        assigneeId: OTHER_AGENT,
+        departmentId: hidden.departmentId,
+      });
+    });
+
+    it('does so for a macro, whose user may lose sight of the ticket', async () => {
+      const run = async (target: Ticket, assignee: number) => {
+        const macro = await source.getRepository(Macro).save({
+          name: 'Hand over',
+          scope: 'shared',
+          isActive: true,
+          actions: [
+            { type: 'department', value: String(hidden.departmentId) },
+            { type: 'assign', value: assignee },
+          ],
+        } as Partial<Macro>);
+        const actor = { id: 1, isAgent: true, isAdmin: false };
+        return access.withActor(actor, () => app.get(MacroService).execute(macro.id, target.id, 1));
+      };
+      const target = await inOwn();
+      await expect(run(target, OWN_AGENT)).rejects.toThrow('cannot be assigned');
+      expect((await fresh(target.id)).departmentId).toBe(visible.departmentId);
+      await run(target, OTHER_AGENT);
+      expect(await fresh(target.id)).toMatchObject({
+        assigneeId: OTHER_AGENT,
+        departmentId: hidden.departmentId,
+      });
+    });
+
+    it('does so for a chat transfer', async () => {
+      const target = await inOwn();
+      const session = await source.getRepository(ChatSession).save({
+        ticketId: target.id,
+        status: 'active',
+        lastActivityAt: new Date(),
+      } as Partial<ChatSession>);
+      const transfer = (toAgentId: number) =>
+        app
+          .get(ChatSessionService)
+          .transfer(session.id, { toAgentId, toDepartmentId: hidden.departmentId }, ADMIN);
+      await expect(transfer(OWN_AGENT)).rejects.toThrow('cannot access');
+      expect((await transfer(OTHER_AGENT)).agentId).toBe(OTHER_AGENT);
+      await source.getRepository(ChatSession).delete(session.id);
+    });
+
+    it('refuses an inactive profile, also for oneself and with a role resolver', async () => {
+      const tickets = app.get(TicketService);
+      const target = await inOwn();
+      for (const actor of [ADMIN, INACTIVE]) {
+        await expect(
+          tickets.update(target.id, { assigneeId: INACTIVE } as any, actor),
+        ).rejects.toThrow('cannot be assigned');
+      }
+    });
   });
 
   it('scopes search', async () => {

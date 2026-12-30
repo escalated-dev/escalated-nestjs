@@ -375,20 +375,29 @@ export class TicketService {
    * ticket. `actorId`, already admitted as staff, may take it themselves.
    * A user without a profile is refused only while roles & permissions are on,
    * when they hold no permission: hosts need not give every agent a profile.
+   * An inactive profile always refuses. For a ticket about to move, pass the
+   * department it moves to.
    */
-  async canTake(ticket: Pick<Ticket, 'id'>, agentId: UserId, actorId?: UserId): Promise<boolean> {
-    if (this.access?.enabled() && !(await this.access.allowsAgent(agentId, ticket))) return false;
+  async canTake(
+    ticket: Pick<Ticket, 'id'>,
+    agentId: UserId,
+    actorId?: UserId,
+    departmentId?: number | null,
+  ): Promise<boolean> {
+    const [profile] = await this.agentProfileRepo.find({
+      where: { userId: comparableUserId(agentId) },
+      take: 1,
+    });
+    if (profile?.isActive === false) return false;
+    if (this.access?.enabled() && !(await this.access.allowsAgent(agentId, ticket, departmentId))) {
+      return false;
+    }
     if (actorId != null && String(actorId) === String(agentId)) return true;
     if (this.access?.options.ticketAccess?.resolveUser) {
       const user = await this.access.resolveUser(agentId).catch(() => null);
       return !!user && (user.isAgent || user.isAdmin);
     }
-    const [profile] = await this.agentProfileRepo.find({
-      where: { userId: comparableUserId(agentId) },
-      take: 1,
-    });
-    if (profile) return profile.isActive !== false;
-    return !accessFeatureEnabled(this.access?.options, 'roles_permissions');
+    return !!profile || !accessFeatureEnabled(this.access?.options, 'roles_permissions');
   }
 
   async update(id: number, dto: UpdateTicketDto, userId: UserId): Promise<Ticket> {
@@ -397,7 +406,7 @@ export class TicketService {
       dto.assigneeId != null &&
       dto.assigneeId !== '' &&
       String(dto.assigneeId) !== String(ticket.assigneeId ?? '') &&
-      !(await this.canTake(ticket, dto.assigneeId, userId))
+      !(await this.canTake(ticket, dto.assigneeId, userId, dto.departmentId))
     ) {
       throw new BadRequestException('That user cannot be assigned this ticket.');
     }

@@ -7,12 +7,19 @@ import type { ParsedInboundEmail } from './inbound-parser.interface';
 import { delivery } from './inbound-write';
 
 /** Outcomes after which a redelivery of the same Message-ID is not routed again. */
-const HANDLED_OUTCOMES: InboundEmailOutcome[] = [
+export const HANDLED_OUTCOMES: InboundEmailOutcome[] = [
   'reply_added',
   'ticket_created',
   'ignored',
   'rejected',
 ];
+
+/** The unique key a message is recognized by when it is delivered again. */
+export function inboundDeliveryKey(sender: string | null, messageId: string): string {
+  return createHash('sha256')
+    .update((sender ?? '') + '\0' + messageId)
+    .digest('hex');
+}
 
 export async function deliverInbound(
   repo: Repository<InboundEmail>,
@@ -28,11 +35,7 @@ export async function deliverInbound(
   // attempts that ended in an error are tried again.
   const id = parsed.messageId?.trim();
   const sender = parsed.from?.trim().toLowerCase() || null;
-  const deliveryKey = id
-    ? createHash('sha256')
-        .update((sender ?? '') + '\0' + id)
-        .digest('hex')
-    : null;
+  const deliveryKey = id ? inboundDeliveryKey(sender, id) : null;
   // Also recognize completed rows from before the unique key migration.
   const earlier = id
     ? await repo.findOne({

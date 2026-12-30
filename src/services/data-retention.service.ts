@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, In, LessThan, LessThanOrEqual, Not, Repository } from 'typeorm';
+import { EntityManager, In, IsNull, LessThan, LessThanOrEqual, Not, Repository } from 'typeorm';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
 import { Attachment } from '../entities/attachment.entity';
 import { AuditLog } from '../entities/audit-log.entity';
@@ -21,6 +21,7 @@ import { TicketSubjectLink } from '../entities/ticket-subject-link.entity';
 import { Ticket } from '../entities/ticket.entity';
 import { WorkflowLog } from '../entities/workflow-log.entity';
 import { ATTACHMENT_STORAGE, type AttachmentStorage } from './email/attachment-downloader.service';
+import { HANDLED_OUTCOMES, inboundDeliveryKey } from './email/deliver-inbound';
 import { SettingsService } from './settings.service';
 
 /** What one purge run deleted, or on a dry run would delete. */
@@ -216,8 +217,16 @@ export class DataRetentionService {
       ].filter((storage) => storage?.delete),
     );
     if (!storages.size) return;
-    for (const path of new Set(paths.filter(Boolean))) {
-      if (await this.manager.getRepository(Attachment).existsBy({ filePath: path })) continue;
+    const unused = new Set(paths.filter(Boolean));
+    const candidates = [...unused];
+    for (let i = 0; i < candidates.length; i += BATCH) {
+      const kept = await this.manager.getRepository(Attachment).find({
+        select: { id: true, filePath: true },
+        where: { filePath: In(candidates.slice(i, i + BATCH)) },
+      });
+      for (const row of kept) unused.delete(row.filePath);
+    }
+    for (const path of unused) {
       for (const storage of storages) {
         try {
           await storage!.delete!(path);
@@ -243,8 +252,8 @@ export class DataRetentionService {
   /**
    * Deletes the tickets and every row that points at them, children first
    * (SQLite enforces the foreign keys, and some have no cascade). Tickets merged
-   * into one of them are kept and unlinked; the stored copies of the emails
-   * they were made from go with them. Returns the paths of their attachments.
+   * into one of them are kept and unlinked; the stored emails they were made
+   * from are emptied. Returns the paths of their attachments.
    */
   private async deleteTickets(manager: EntityManager, ids: number[]): Promise<string[]> {
     const replyIds = (
@@ -294,12 +303,48 @@ export class DataRetentionService {
       .where(`${manager.connection.driver.escape('ticketId')} IN (:...ids)`, { ids })
       .execute();
     await manager.getRepository(Reply).delete({ ticketId: In(ids) });
-    await manager.getRepository(InboundEmail).delete({ matchedTicketId: In(ids) });
-    await manager.getRepository(InboundEmail).delete({ createdTicketId: In(ids) });
+    await this.emptyInboundEmails(manager, ids);
     await manager.getRepository(Ticket).update({ mergedIntoTicketId: In(ids), id: Not(In(ids)) }, {
       mergedIntoTicketId: null,
     } as never);
     await manager.getRepository(Ticket).delete({ id: In(ids) });
     return files.map((file) => file.filePath);
+  }
+
+  /**
+   * Leaves of an inbound email only the receipt that keeps a redelivery from
+   * opening the ticket again: its delivery key, Message-ID and outcome.
+   */
+  private async emptyInboundEmails(manager: EntityManager, ticketIds: number[]): Promise<void> {
+    const repo = manager.getRepository(InboundEmail);
+    const where = [{ matchedTicketId: In(ticketIds) }, { createdTicketId: In(ticketIds) }];
+    // Rows from before the delivery key are recognized by the sender, so they need one first.
+    const unkeyed = await repo.find({
+      select: { id: true, parsedFrom: true, parsedMessageId: true },
+      where: where.map((ticket) => ({
+        ...ticket,
+        deliveryKey: IsNull(),
+        parsedMessageId: Not(IsNull()),
+        outcome: In(HANDLED_OUTCOMES),
+      })),
+    });
+    for (const row of unkeyed) {
+      const deliveryKey = inboundDeliveryKey(row.parsedFrom || null, row.parsedMessageId!);
+      if (!(await repo.existsBy({ deliveryKey }))) await repo.update(row.id, { deliveryKey });
+    }
+    const empty = {
+      rawPayload: {},
+      parsedFrom: null,
+      parsedSubject: null,
+      parsedInReplyTo: null,
+      createdReplyId: null,
+      error: null,
+      matchedTicketId: null,
+      createdTicketId: null,
+    };
+    const rows = await repo.find({ select: { id: true }, where });
+    for (let i = 0; i < rows.length; i += BATCH) {
+      await repo.update({ id: In(rows.slice(i, i + BATCH).map((row) => row.id)) }, empty);
+    }
   }
 }

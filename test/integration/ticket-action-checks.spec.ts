@@ -194,5 +194,16 @@ describe('checks on ticket actions', () => {
       notHelpfulCount: 0,
     });
     expect((await articles.findOneByOrFail({ id: draft.id })).helpfulCount).toBe(0);
+
+    // An install without SSO may never have created the table votes are kept in.
+    await source.query('DROP TABLE escalated_sso_message_ids');
+    const later = await article('later', 'published');
+    for (const helpful of [true, false]) {
+      expect((await rate(later.id, helpful)).status).toBe(201);
+    }
+    expect(await articles.findOneByOrFail({ id: later.id })).toMatchObject({
+      helpfulCount: 1,
+      notHelpfulCount: 0,
+    });
   });
 });

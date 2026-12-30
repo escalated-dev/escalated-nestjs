@@ -336,7 +336,7 @@ Admin (`adminGuard`):
   `/settings/data-retention` - `Admin/Settings/DataRetention` (with
   `purgePreview`; the scheduler applies the periods daily at 03:30 through
   `DataRetentionService`: a closed ticket past its period is deleted with its
-  rows and the stored copies of its inbound emails, attachments and audit logs
+  rows and the contents of its stored inbound emails, attachments and audit logs
   past theirs are deleted, and so are expired guest verification codes;
   attachment files are deleted by the configured storages that have a `delete`,
   as `LocalFileAttachmentStorage` does; every period defaults to `never`);

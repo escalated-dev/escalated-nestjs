@@ -190,6 +190,7 @@ export class ChatSessionService {
       !(await this.access.allowsAgent(
         toAgentId,
         await this.ticketService.findById(session.ticketId),
+        toDepartmentId ?? undefined,
       ))
     )
       throw new BadRequestException('Agent cannot access this ticket');

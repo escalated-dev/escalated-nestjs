@@ -90,6 +90,8 @@ function installQueryScope(): void {
 
 export class TicketAccess {
   private readonly context = new AsyncLocalStorage<TicketActor | null>();
+  /** The department to judge an actor's access by instead of the ticket's own. */
+  private readonly destinations = new WeakMap<TicketActor, number | null>();
 
   constructor(
     readonly source: DataSource,
@@ -156,9 +158,18 @@ export class TicketAccess {
     );
   }
 
-  async allowsAgent(id: UserId, ticket: Pick<Ticket, 'id'>): Promise<boolean> {
+  /** With `departmentId`, whether they may see the ticket once it is in that department. */
+  async allowsAgent(
+    id: UserId,
+    ticket: Pick<Ticket, 'id'>,
+    departmentId?: number | null,
+  ): Promise<boolean> {
     if (!this.enabled()) return true;
-    const actor = await this.resolveUser(id);
+    let actor = await this.resolveUser(id);
+    if (actor && departmentId !== undefined) {
+      actor = { ...actor };
+      this.destinations.set(actor, departmentId === null ? null : Number(departmentId));
+    }
     return !!actor && (actor.isAgent || actor.isAdmin) && this.allows(actor, ticket);
   }
 
@@ -249,8 +260,15 @@ export class TicketAccess {
       const profileColumn = relation.joinColumns[0].databaseName;
       const quote = (value: string) => query.escape(value);
       query.setParameter('__accessUser', comparableUserId(actor.id));
+      let department = column('departmentId');
+      const destination = this.destinations.get(actor);
+      if (destination === null) return '1 = 0';
+      if (destination !== undefined) {
+        query.setParameter('__accessDepartment', destination);
+        department = ':__accessDepartment';
+      }
       predicates.push(
-        `${column('departmentId')} IN (SELECT ad.${quote(departmentColumn)} FROM ${this.table(query, junction)} ad JOIN ${this.table(query, profile)} ap ON ap.${quote(profile.primaryColumns[0].databaseName)} = ad.${quote(profileColumn)} WHERE ap.${quote(profile.findColumnWithPropertyName('userId')!.databaseName)} = :__accessUser)`,
+        `${department} IN (SELECT ad.${quote(departmentColumn)} FROM ${this.table(query, junction)} ad JOIN ${this.table(query, profile)} ap ON ap.${quote(profile.primaryColumns[0].databaseName)} = ad.${quote(profileColumn)} WHERE ap.${quote(profile.findColumnWithPropertyName('userId')!.databaseName)} = :__accessUser)`,
       );
     }
     if (this.options.accounts?.scopeAgents) {

@@ -5,7 +5,7 @@ import { bootEscalatedModule } from './boot-escalated-module';
 import type { EscalatedModuleOptions } from '../../src/config/escalated.config';
 import { TicketService } from '../../src/services/ticket.service';
 import { ReplyService } from '../../src/services/reply.service';
-import { ChatSession, Contact, Ticket, TwoFactor } from '../../src/entities';
+import { ChatSession, Contact, Tag, Ticket, TwoFactor } from '../../src/entities';
 import { EscalatedGateway } from '../../src/gateway/escalated.gateway';
 import { SettingsService } from '../../src/services/settings.service';
 import { GuestAccessService } from '../../src/services/guest-access.service';
@@ -219,6 +219,19 @@ describe('websocket gateway authentication and scoping', () => {
     expect(staffReply.payload.reply.userId).toBe(AGENT);
   });
 
+  it('tells requesters about tags', async () => {
+    const own = await newTicket(CUSTOMER, 'Tagged');
+    const tag = await source.getRepository(Tag).save({ name: 'Bug', slug: 'bug' });
+    const customer = await open({ userId: CUSTOMER });
+    customer.socket.emit('join:ticket', { ticketId: own.id });
+    await settle();
+    await tickets.update(own.id, { tagIds: [tag.id] } as any, AGENT);
+    await settle();
+    const [update] = customer.events.filter((e) => e.name === 'ticket:updated');
+    expect(update.payload.changes).toEqual({ tags: { added: [tag.id], removed: [] } });
+    expect(update.payload.ticket.tags).toMatchObject([{ id: tag.id, name: 'Bug' }]);
+  });
+
   it('sends a chat visitor no staff ids', async () => {
     const own = await newTicket(CUSTOMER, 'Chat');
     const session = await source.getRepository(ChatSession).save({
@@ -288,6 +301,7 @@ describe('websocket gateway with two-factor on', () => {
   const clients: Client[] = [];
   /** Handshakes whose session has passed the challenge, as host session middleware leaves them. */
   let passed: string | null = null;
+  let delay = 0;
 
   const open = async (auth: Record<string, unknown>) => {
     const client = await connect(started.url, auth);
@@ -299,7 +313,8 @@ describe('websocket gateway with two-factor on', () => {
     started = await startApp({
       access: { twoFactor: true },
       twoFactor: { secret: 'test-two-factor-key' },
-      websocketAuth: (socket: any) => {
+      websocketAuth: async (socket: any) => {
+        if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
         if (passed) socket.request.session = { escalatedTwoFactorPassed: passed };
         return socket.handshake.auth?.userId ?? null;
       },
@@ -312,6 +327,7 @@ describe('websocket gateway with two-factor on', () => {
 
   afterEach(async () => {
     passed = null;
+    delay = 0;
     while (clients.length) clients.pop()!.socket.disconnect();
     await started.source.getRepository(TwoFactor).clear();
   });
@@ -345,6 +361,19 @@ describe('websocket gateway with two-factor on', () => {
     expect(await received()).toEqual([]);
     passed = String(AGENT);
     expect(await received()).toEqual(['plugin:hello', 'ticket:created']);
+  });
+
+  it('lets a join wait until the session is loaded', async () => {
+    await enrol();
+    passed = String(AGENT);
+    delay = 100;
+    const agent = await open({ userId: AGENT });
+    agent.socket.emit('join:agent', { agentId: AGENT });
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    await settle();
+    started.app.get(EscalatedGateway).agentNotification(AGENT, { id: 1 } as any);
+    await settle();
+    expect(agent.events.map((e) => e.name)).toEqual(['notification.created']);
   });
 
   it('keeps staff who still have to enrol out while two-factor is required', async () => {

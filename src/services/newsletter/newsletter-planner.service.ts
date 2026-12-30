@@ -21,7 +21,9 @@ export class NewsletterPlannerService {
   ) {}
 
   async plan(newsletter: Newsletter): Promise<void> {
-    await this.newsletters.update(newsletter.id, { status: 'sending' });
+    if (newsletter.status !== 'sending') {
+      await this.newsletters.update(newsletter.id, { status: 'sending' });
+    }
 
     const list = await this.newsletters
       .createQueryBuilder('n')

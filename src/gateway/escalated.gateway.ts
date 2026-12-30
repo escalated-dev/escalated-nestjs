@@ -84,7 +84,23 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     @Optional() private readonly twoFactor?: TwoFactorGate,
   ) {}
 
+  /**
+   * Whether each connection was identified, once its session is loaded. Messages
+   * can arrive before that, so their handlers wait for it.
+   */
+  private readonly connecting = new WeakMap<object, Promise<boolean>>();
+
   async handleConnection(client: Socket): Promise<void> {
+    const ready = this.connect(client);
+    this.connecting.set(client, ready);
+    await ready;
+  }
+
+  private async ready(client: Socket): Promise<boolean> {
+    return (await this.connecting.get(client)) ?? true;
+  }
+
+  private async connect(client: Socket): Promise<boolean> {
     try {
       const userId = await this.identify(client);
       const auth = (client.handshake?.auth ?? {}) as Record<string, unknown>;
@@ -95,7 +111,7 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
         typeof auth.chatToken === 'string' && auth.chatToken ? auth.chatToken : null;
       if (userId == null && !client.data.escalatedGuestToken && !client.data.escalatedChatToken) {
         client.disconnect(true);
-        return;
+        return false;
       }
       if (userId != null && accessFeatureEnabled(this.access?.options, 'two_factor')) {
         await loadEscalatedSession(client.request, this.access!.options);
@@ -104,9 +120,10 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
       }
     } catch {
       client.disconnect(true);
-      return;
+      return false;
     }
     this.logger.log(`Client connected: ${client.id}`);
+    return true;
   }
 
   handleDisconnect(client: Socket): void {
@@ -118,6 +135,7 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { ticketId: number },
   ): Promise<void> {
+    if (!(await this.ready(client))) return;
     if (!(await this.socketCanSee(client, data?.ticketId))) return;
     client.join(`ticket:${data.ticketId}`);
     this.logger.log(`Client ${client.id} joined ticket:${data.ticketId}`);
@@ -136,6 +154,7 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { agentId: UserId },
   ): Promise<void> {
+    if (!(await this.ready(client))) return;
     const actor = await this.socketActor(client);
     if (!actor || (!actor.isAgent && !actor.isAdmin)) return;
     if (data?.agentId == null || String(actor.id) !== String(data.agentId)) return;
@@ -144,11 +163,12 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
 
   /** A plugin channel (`ctx.broadcast.toChannel`); open to any connection, as Laravel's are. */
   @SubscribeMessage('join:plugin')
-  handleJoinPlugin(
+  async handleJoinPlugin(
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { channel: string },
-  ): void {
+  ): Promise<void> {
     if (typeof data?.channel !== 'string' || !data.channel) return;
+    if (!(await this.ready(client))) return;
     client.join(`plugin.${data.channel}`);
   }
 
@@ -290,6 +310,7 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { sessionId: number },
   ): Promise<void> {
+    if (!(await this.ready(client))) return;
     if (!(await this.socketCanSeeChat(client, data?.sessionId))) return;
     client.join(`chat:${data.sessionId}`);
     this.logger.log(`Client ${client.id} joined chat:${data.sessionId}`);
@@ -305,6 +326,7 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
 
   @SubscribeMessage('join:chat-queue')
   async handleJoinChatQueue(@ConnectedSocket() client: Socket): Promise<void> {
+    if (!(await this.ready(client))) return;
     if (!(await this.isStaff(client))) return;
     client.join('chat-queue');
   }
@@ -314,6 +336,7 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { sessionId: number; userName: string },
   ): Promise<void> {
+    if (!(await this.ready(client))) return;
     if (!(await this.socketCanSeeChat(client, data?.sessionId))) return;
     this.emitScoped(`chat:${data.sessionId}`, 'chat:typing', {
       sessionId: data.sessionId,

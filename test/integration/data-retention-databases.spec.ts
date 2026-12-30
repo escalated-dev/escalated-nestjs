@@ -2,7 +2,7 @@ import { existsSync } from 'fs';
 import { mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { DataSource, DataSourceOptions } from 'typeorm';
+import { DataSource, DataSourceOptions, Repository } from 'typeorm';
 import * as entities from '../../src/entities';
 import {
   Attachment,
@@ -25,6 +25,7 @@ import {
   WorkflowLog,
 } from '../../src/entities';
 import { DataRetentionService, retentionDays } from '../../src/services/data-retention.service';
+import { deliverInbound, inboundDeliveryKey } from '../../src/services/email/deliver-inbound';
 import { LocalFileAttachmentStorage } from '../../src/services/email/local-file-attachment-storage.service';
 import { SettingsService } from '../../src/services/settings.service';
 
@@ -187,11 +188,21 @@ describe.each(databases)('data retention purge on %s', (_name, options) => {
     await source.getRepository(InboundEmail).save({
       provider: 'postmark',
       matchedTicketId: expired.id,
+      createdReplyId: reply.id,
+      deliveryKey: inboundDeliveryKey('a@example.com', '<keyed@x>'),
+      parsedMessageId: '<keyed@x>',
+      parsedFrom: 'a@example.com',
+      parsedSubject: 'Private',
+      parsedInReplyTo: '<before@x>',
+      rawPayload: { body: 'Private' },
       outcome: 'reply_added',
     } as Partial<InboundEmail>);
     await source.getRepository(InboundEmail).save({
+      // From before the delivery key.
       provider: 'ses',
       createdTicketId: expired.id,
+      parsedMessageId: '<unkeyed@x>',
+      parsedFrom: 'a@example.com',
       outcome: 'ticket_created',
     } as Partial<InboundEmail>);
     await source
@@ -225,10 +236,31 @@ describe.each(databases)('data retention purge on %s', (_name, options) => {
         .countBy({ entityType: 'ticket', entityId: expired.id }),
     ).toBe(0);
     expect(await source.getRepository(WorkflowLog).count()).toBe(0);
-    // The stored copy of the mail goes with the ticket; other mail stays.
-    expect((await source.getRepository(InboundEmail).find()).map((row) => row.provider)).toEqual([
-      'mailgun',
+    // Of its mail only what recognizes a redelivery stays.
+    const mail = await source.getRepository(InboundEmail).find({ order: { id: 'ASC' } });
+    expect(mail.map((row) => [row.provider, row.outcome])).toEqual([
+      ['postmark', 'reply_added'],
+      ['ses', 'ticket_created'],
+      ['mailgun', 'ignored'],
     ]);
+    for (const row of mail.slice(0, 2)) {
+      expect(row).toMatchObject({
+        rawPayload: {},
+        parsedFrom: null,
+        parsedSubject: null,
+        parsedInReplyTo: null,
+        matchedTicketId: null,
+        createdTicketId: null,
+        createdReplyId: null,
+        deliveryKey: expect.any(String),
+      });
+    }
+    const route = jest.fn();
+    for (const messageId of ['<keyed@x>', '<unkeyed@x>']) {
+      const parsed = { from: 'a@example.com', messageId, subject: 'Private' } as any;
+      await deliverInbound(source.getRepository(InboundEmail), { route } as any, 'x', parsed, {});
+    }
+    expect(route).not.toHaveBeenCalled();
     expect(
       (await source.getRepository(Ticket).findOneByOrFail({ id: stillOpen.id })).mergedIntoTicketId,
     ).toBeNull();
@@ -286,7 +318,15 @@ describe.each(databases)('data retention purge on %s', (_name, options) => {
 
       await purge.purgeExpired({ now, dryRun: true });
       expect(existsSync(ofTicket)).toBe(true);
+      const find = jest.spyOn(Repository.prototype, 'find');
+      const existsBy = jest.spyOn(Repository.prototype, 'existsBy');
       await purge.purgeExpired({ now });
+      // One lookup for the ticket's three files, one for the old attachment.
+      const byPath = find.mock.calls.filter(([options]) => (options?.where as any)?.filePath);
+      expect(byPath).toHaveLength(2);
+      expect(existsBy).not.toHaveBeenCalled();
+      find.mockRestore();
+      existsBy.mockRestore();
 
       expect([ofTicket, shared, old, fresh, outside].map((path) => existsSync(path))).toEqual([
         false,
