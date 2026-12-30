@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contact names are escaped in ticket and signup mail.
 - Tickets and chats cannot be assigned to someone `ticketAccess.resolveUser` does not name as staff, to an inactive agent profile or to staff who cannot see the ticket. When the same change moves the ticket, its new department counts; a macro changes the department last, and only to the last one it names. An assignee who may not have the ticket in its new department is unassigned. Without `resolveUser`, a user with no agent profile is refused only while roles & permissions are on.
 - With roles & permissions on, a macro needs the permission of each of its actions. If one action is not allowed, or its department no longer exists, the macro changes nothing.
-- A status with the closed flag set needs `ticket.close`, whatever its slug or category.
+- A status with the closed flag set needs `ticket.close`, whatever its slug or category, and whichever field of the request names it.
 - A macro runs only for someone who can see it in the list: shared, or their own.
 - The customer knowledge base lists only published articles in its categories.
 - A reply of type `note` is internal even without `isInternal`. Guests and customers no longer see such notes, or their attachments.

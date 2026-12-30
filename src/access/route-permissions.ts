@@ -338,7 +338,9 @@ export async function requiredPermissions(facts: RequestFacts): Promise<string[]
   } else if (regex(`${G}/tickets/*/replies`).test(path) && internalReply(body)) {
     required = ['reply.create_internal'];
   } else if (required.includes('ticket.edit')) {
-    required.push(...(await closing(body.status ?? body.statusId ?? body.status_id, facts)));
+    for (const status of [body.status, body.statusId, body.status_id]) {
+      required.push(...(await closing(status, facts)));
+    }
     if (facts.method.toUpperCase() === 'PUT' && body.assigneeId !== undefined) {
       required.push('ticket.assign');
     }
