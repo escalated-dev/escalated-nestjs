@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
+import { EntityManager, Repository, In } from 'typeorm';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { v4 as uuidv4 } from 'uuid';
 import { TicketSubjectService, TicketSubjectSyncItem } from './ticket-subject.service';
@@ -400,15 +400,32 @@ export class TicketService {
     return !!profile || !accessFeatureEnabled(this.access?.options, 'roles_permissions');
   }
 
-  async update(id: number, dto: UpdateTicketDto, userId: UserId): Promise<Ticket> {
+  /**
+   * Changes a ticket. `alongside` writes in the same transaction as the ticket's
+   * own row, before it; events go out once both are written.
+   */
+  async update(
+    id: number,
+    dto: UpdateTicketDto,
+    userId: UserId,
+    alongside?: (manager: EntityManager) => Promise<unknown>,
+  ): Promise<Ticket> {
     const ticket = await this.findById(id);
+    const present = String(ticket.assigneeId ?? '');
+    const wanted = dto.assigneeId === undefined ? present : String(dto.assigneeId ?? '');
+    const moves =
+      dto.departmentId !== undefined &&
+      (dto.departmentId ?? null) !== (ticket.departmentId ?? null);
     if (
-      dto.assigneeId != null &&
-      dto.assigneeId !== '' &&
-      String(dto.assigneeId) !== String(ticket.assigneeId ?? '') &&
-      !(await this.canTake(ticket, dto.assigneeId, userId, dto.departmentId))
+      wanted !== '' &&
+      (wanted !== present || moves) &&
+      !(await this.canTake(ticket, dto.assigneeId ?? ticket.assigneeId, userId, dto.departmentId))
     ) {
-      throw new BadRequestException('That user cannot be assigned this ticket.');
+      if (wanted !== present) {
+        throw new BadRequestException('That user cannot be assigned this ticket.');
+      }
+      // The move stands; an assignee who may not have the ticket there loses it.
+      dto = { ...dto, assigneeId: null } as unknown as UpdateTicketDto;
     }
     // Checked before anything is written; omitting them changes nothing.
     const customValues = await this.checkCustomFields(dto, false);
@@ -438,10 +455,7 @@ export class TicketService {
       ]);
     }
 
-    if (
-      dto.departmentId !== undefined &&
-      (dto.departmentId ?? null) !== (ticket.departmentId ?? null)
-    ) {
+    if (moves) {
       const previousDepartmentId = ticket.departmentId ?? null;
       const newDepartmentId = dto.departmentId ?? null;
       changes.departmentId = { old: previousDepartmentId, new: newDepartmentId };
@@ -593,12 +607,19 @@ export class TicketService {
     if ((dto as any).snoozedUntil !== undefined)
       updateData.snoozedUntil = (dto as any).snoozedUntil;
 
-    if (Object.keys(updateData).length > 0) {
+    if (alongside) {
+      await this.ticketRepo.manager.transaction(async (manager) => {
+        await alongside(manager);
+        if (Object.keys(updateData).length > 0) await manager.update(Ticket, id, updateData);
+      });
+    } else if (Object.keys(updateData).length > 0) {
       await this.ticketRepo.update(id, updateData);
     }
 
     // Every event carries the ticket as written, not the copy read before the change.
-    const fresh = await this.findById(id);
+    // Read without the caller's scope: the change may have taken it out of their sight.
+    const read = () => this.findById(id);
+    const fresh = await (this.access ? this.access.withActor(null, read) : read());
     for (const build of pending) {
       const event = build(fresh);
       if (event) this.eventEmitter.emit(event[0], event[1]);

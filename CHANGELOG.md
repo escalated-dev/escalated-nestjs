@@ -20,8 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Newsletter click links redirect only to addresses the newsletter links to. New links are signed. Links in mail already sent work as long as the newsletter still contains them; others show a short page.
 - Webhooks connect to the address that was checked, without looking the host name up again.
 - Contact names are escaped in ticket and signup mail.
-- Tickets and chats cannot be assigned to someone `ticketAccess.resolveUser` does not name as staff, to an inactive agent profile or to staff who cannot see the ticket. When the same change moves the ticket, its new department counts; a macro changes the department last. Without `resolveUser`, a user with no agent profile is refused only while roles & permissions are on.
+- Tickets and chats cannot be assigned to someone `ticketAccess.resolveUser` does not name as staff, to an inactive agent profile or to staff who cannot see the ticket. When the same change moves the ticket, its new department counts; a macro changes the department last, and only to the last one it names. An assignee who may not have the ticket in its new department is unassigned. Without `resolveUser`, a user with no agent profile is refused only while roles & permissions are on.
 - With roles & permissions on, a macro needs the permission of each of its actions. If one action is not allowed, the macro changes nothing.
+- A status with the closed flag set needs `ticket.close`, whatever its slug or category.
 - A macro runs only for someone who can see it in the list: shared, or their own.
 - The customer knowledge base lists only published articles in its categories.
 - Side conversations and ticket links can be changed only through a ticket they belong to.
@@ -32,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Data retention also deletes the files of deleted attachments and, with a closed ticket, the contents of its stored inbound emails. Their delivery key, Message-ID and outcome stay, so a redelivery does not open the ticket again. Files are deleted by storages with the new optional `delete(path)`, which `LocalFileAttachmentStorage` has.
 - Of two agents accepting a chat at the same moment, only one gets it.
 - Knowledge base feedback counts once per article for each signed-in user, or each client address when the request has no `req.user`, and only on published articles. Votes are remembered in `escalated_sso_message_ids`. Without that table (its migration belongs to SSO) each process remembers the latest 10,000 until it restarts.
+- A chat can be transferred to a department the agent cannot see. The chat and its ticket change together or not at all.
+- A newsletter gets the status `sending` together with its deliveries. It could be marked sent before they existed.
 - A scheduled newsletter that is turned back into a draft or rescheduled at the moment it is due is not sent.
 
 ### Upgrading

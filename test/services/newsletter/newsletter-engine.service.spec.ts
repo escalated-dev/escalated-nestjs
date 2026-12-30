@@ -194,7 +194,10 @@ describe('Newsletter engine services', () => {
     ) {
       const inserted: any[] = [];
       const newsletters = {
-        update: jest.fn(),
+        update: jest.fn(async () => ({ affected: 1 })),
+        manager: {
+          transaction: (work: any) => work({ withRepository: (repository: any) => repository }),
+        },
         createQueryBuilder: jest.fn(() => ({
           leftJoinAndSelect: jest.fn().mockReturnThis(),
           where: jest.fn().mockReturnThis(),
@@ -221,7 +224,10 @@ describe('Newsletter engine services', () => {
       expect(ctx.inserted).toHaveLength(2);
       expect(ctx.inserted[0]).toMatchObject({ status: 'pending', email_at_send: 'a@example.com' });
       expect(new Set(ctx.inserted.map((row) => row.tracking_token)).size).toBe(2);
-      expect(ctx.newsletters.update).toHaveBeenCalledWith(10, { summary_total: 2 });
+      expect(ctx.newsletters.update).toHaveBeenCalledWith(
+        { id: 10 },
+        { status: 'sending', summary_total: 2 },
+      );
     });
 
     it('skips opted-out ids before planning and suppressed emails before insert', async () => {

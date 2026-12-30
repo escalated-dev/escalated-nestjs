@@ -1,39 +1,123 @@
+import { TestingModule } from '@nestjs/testing';
+import { DataSource } from 'typeorm';
+import { AdminNewsletterController } from '../../../src/controllers/newsletter/admin-newsletter.controller';
+import { Contact } from '../../../src/entities';
+import {
+  Newsletter,
+  NewsletterDelivery,
+  NewsletterList,
+  NewsletterListMember,
+} from '../../../src/entities/newsletter';
 import { EscalatedSchedulerService } from '../../../src/scheduling/escalated-scheduler.service';
+import { NewsletterDispatcherService } from '../../../src/services/newsletter/newsletter-dispatcher.service';
+import { NewsletterPlannerService } from '../../../src/services/newsletter/newsletter-planner.service';
+import { bootEscalatedModule } from '../../integration/boot-escalated-module';
 
-describe('sending due newsletters', () => {
-  it('plans only those it moved from scheduled to sending', async () => {
-    const newsletters = {
-      find: jest.fn(async () => [
-        { id: 1, status: 'scheduled' },
-        { id: 2, status: 'scheduled' },
-      ]),
-      // The first went back to draft after it was selected.
-      update: jest.fn(async ({ id }: any, _changes: unknown) => ({ affected: id === 1 ? 0 : 1 })),
+jest.setTimeout(60000);
+
+describe('starting a newsletter', () => {
+  let app: TestingModule;
+  let source: DataSource;
+  let list: NewsletterList;
+
+  const due = () =>
+    source.getRepository(Newsletter).save({
+      subject: 'News',
+      from_email: 'news@example.com',
+      target_list_id: list.id,
+      status: 'scheduled',
+      scheduled_at: new Date(Date.now() - 60_000),
+    } as Partial<Newsletter>);
+  const state = async (id: number) => ({
+    status: (await source.getRepository(Newsletter).findOneByOrFail({ id })).status,
+    deliveries: await source.getRepository(NewsletterDelivery).countBy({ newsletter_id: id }),
+  });
+  const run = () => app.get(EscalatedSchedulerService, { strict: false }).runNewsletters();
+
+  beforeAll(async () => {
+    app = await bootEscalatedModule({ escalated: { enableNewsletters: true } });
+    source = app.get(DataSource);
+    await source.initialize();
+    // SQLite numbers rows only in an INTEGER key.
+    source.getMetadata(NewsletterDelivery).primaryColumns[0].type = 'integer';
+    await source.synchronize();
+    list = await source
+      .getRepository(NewsletterList)
+      .save({ name: 'All', kind: 'static' } as Partial<NewsletterList>);
+    for (const email of ['a@example.com', 'b@example.com']) {
+      const contact = await source.getRepository(Contact).save({ email } as Partial<Contact>);
+      await source
+        .getRepository(NewsletterListMember)
+        .save({ list_id: list.id, contact_id: contact.id } as Partial<NewsletterListMember>);
+    }
+    // Nothing is mailed here.
+    jest
+      .spyOn(app.get(NewsletterDispatcherService, { strict: false }), 'dispatchBatch')
+      .mockResolvedValue(undefined as any);
+  });
+  afterEach(() =>
+    source.getRepository(Newsletter).update({ status: 'scheduled' }, { status: 'draft' }),
+  );
+  afterAll(async () => {
+    jest.restoreAllMocks();
+    await source?.destroy();
+  });
+
+  it('writes the status together with the deliveries, or neither', async () => {
+    const newsletter = await due();
+    const planner = app.get(NewsletterPlannerService, { strict: false });
+    // The same token twice, so the deliveries cannot be written.
+    const token = jest.spyOn(planner as any, 'token').mockReturnValue('x'.repeat(40));
+    await run();
+    expect(await state(newsletter.id)).toEqual({ status: 'scheduled', deliveries: 0 });
+    expect(
+      app.get(NewsletterDispatcherService, { strict: false }).dispatchBatch,
+    ).toHaveBeenCalled();
+    token.mockRestore();
+    await run();
+    expect(await state(newsletter.id)).toEqual({ status: 'sending', deliveries: 2 });
+  });
+
+  it('leaves one that went back to draft after it was selected', async () => {
+    const newsletter = await due();
+    const newsletters = source.getRepository(Newsletter);
+    const planner = app.get(NewsletterPlannerService, { strict: false });
+    const plan = planner.plan.bind(planner);
+    const spy = jest.spyOn(planner, 'plan').mockImplementation(async (...args) => {
+      await newsletters.update(newsletter.id, { status: 'draft' });
+      return plan(...args);
+    });
+    await run();
+    spy.mockRestore();
+    expect(await state(newsletter.id)).toEqual({ status: 'draft', deliveries: 0 });
+  });
+
+  it('is still a draft when an admin sends it, until it has its deliveries', async () => {
+    const planner = app.get(NewsletterPlannerService, { strict: false });
+    const plan = planner.plan.bind(planner);
+    const before: string[] = [];
+    const spy = jest.spyOn(planner, 'plan').mockImplementation(async (newsletter, only) => {
+      before.push((await state(newsletter.id)).status);
+      return plan(newsletter, only);
+    });
+    const controller = app.get(AdminNewsletterController, { strict: false });
+    jest.spyOn(controller as any, 'mailConfigured').mockReturnValue(true);
+    const form = {
+      subject: 'Now',
+      from_email: 'news@example.com',
+      target_list_id: list.id,
+      status: 'sending',
     };
-    const planner = { plan: jest.fn(async () => undefined) };
-    const dispatcher = { dispatchBatch: jest.fn(async () => undefined) };
-    const none = {} as any;
-    const scheduler = new EscalatedSchedulerService(
-      { enableNewsletters: true },
-      none,
-      none,
-      none,
-      none,
-      none,
-      none,
-      planner as any,
-      dispatcher as any,
-      newsletters as any,
-    );
-
-    await scheduler.runNewsletters();
-
-    expect(newsletters.update).toHaveBeenCalledWith(
-      { id: 1, status: 'scheduled', scheduled_at: expect.anything() },
-      { status: 'sending' },
-    );
-    expect(planner.plan).toHaveBeenCalledTimes(1);
-    expect(planner.plan).toHaveBeenCalledWith({ id: 2, status: 'sending' });
-    expect(dispatcher.dispatchBatch).toHaveBeenCalledTimes(1);
+    const request = { user: { id: 1 } };
+    const draft = await due();
+    await controller.store(request, form);
+    await controller.update(request, draft.id, form);
+    spy.mockRestore();
+    expect(before).toEqual(['draft', 'draft']);
+    const stored = await source.getRepository(Newsletter).find({ where: { subject: 'Now' } });
+    expect(stored).toHaveLength(2);
+    for (const { id } of stored) {
+      expect(await state(id)).toEqual({ status: 'sending', deliveries: 2 });
+    }
   });
 });

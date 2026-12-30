@@ -1,4 +1,5 @@
 import { INestApplication, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DataSource, In, Not } from 'typeorm';
 import { bootEscalatedModule } from './boot-escalated-module';
 import { TicketAccess, validateTicketAccess } from '../../src/config/ticket-access';
@@ -10,6 +11,7 @@ import { TicketSubjectService } from '../../src/services/ticket-subject.service'
 import { AutomationService } from '../../src/services/automation.service';
 import { EscalationService } from '../../src/services/escalation.service';
 import { WorkflowEngineService } from '../../src/services/workflow-engine.service';
+import { ESCALATED_EVENTS } from '../../src/events/escalated.events';
 import { EscalatedGateway } from '../../src/gateway/escalated.gateway';
 import { ApiTokenGuard } from '../../src/guards/api-token.guard';
 import { hashApiToken } from '../../src/services/api-token.service';
@@ -278,6 +280,82 @@ describe('configurable ticket access over HTTP', () => {
       await expect(transfer(OWN_AGENT)).rejects.toThrow('cannot access');
       expect((await transfer(OTHER_AGENT)).agentId).toBe(OTHER_AGENT);
       await source.getRepository(ChatSession).delete(session.id);
+    });
+
+    it('hands a chat to a department the caller cannot see, or changes nothing', async () => {
+      const target = await inOwn();
+      const chats = source.getRepository(ChatSession);
+      const session = await chats.save({
+        ticketId: target.id,
+        status: 'active',
+        agentId: 1,
+        lastActivityAt: new Date(),
+      } as Partial<ChatSession>);
+      const transfer = (toDepartmentId: number) =>
+        access.withActor({ id: 1, isAgent: true, isAdmin: false }, () =>
+          app.get(ChatSessionService).transfer(session.id, { toDepartmentId }, 1),
+        );
+      try {
+        // No such department: the ticket's foreign key refuses it.
+        await expect(transfer(999999)).rejects.toThrow();
+        expect(await chats.findOneByOrFail({ id: session.id })).toMatchObject({
+          status: 'active',
+          agentId: 1,
+        });
+        await transfer(hidden.departmentId);
+        expect(await chats.findOneByOrFail({ id: session.id })).toMatchObject({
+          status: 'waiting',
+          agentId: null,
+          departmentId: hidden.departmentId,
+        });
+        expect(await chats.count()).toBe(1);
+        expect((await fresh(target.id)).departmentId).toBe(hidden.departmentId);
+      } finally {
+        await chats.delete(session.id);
+      }
+    });
+
+    it('unassigns an agent who may not take the ticket in its new department', async () => {
+      const unassigned = jest.fn();
+      app.get(EventEmitter2).on(ESCALATED_EVENTS.TICKET_UNASSIGNED, unassigned);
+      const tickets = app.get(TicketService);
+      const target = await inOwn();
+      await tickets.update(target.id, { assigneeId: OWN_AGENT } as any, ADMIN);
+      await tickets.update(target.id, { departmentId: hidden.departmentId } as any, ADMIN);
+      expect(await fresh(target.id)).toMatchObject({
+        assigneeId: null,
+        departmentId: hidden.departmentId,
+      });
+      expect(unassigned).toHaveBeenCalledTimes(1);
+      // One who may take it there keeps it.
+      await tickets.update(target.id, { assigneeId: OTHER_AGENT } as any, ADMIN);
+      await tickets.update(target.id, { departmentId: hidden.departmentId } as any, ADMIN);
+      expect((await fresh(target.id)).assigneeId).toBe(OTHER_AGENT);
+    });
+
+    it('applies only the last department of a macro, and unassigns there too', async () => {
+      const tickets = app.get(TicketService);
+      const target = await inOwn();
+      await tickets.update(target.id, { assigneeId: OWN_AGENT } as any, ADMIN);
+      const third = await source
+        .getRepository(Department)
+        .save({ name: 'Third', slug: 'third' } as Partial<Department>);
+      const macro = await source.getRepository(Macro).save({
+        name: 'Two moves',
+        scope: 'shared',
+        isActive: true,
+        actions: [
+          { type: 'department', value: String(third.id) },
+          { type: 'set_department', value: hidden.departmentId },
+        ],
+      } as Partial<Macro>);
+      await access.withActor({ id: 1, isAgent: true, isAdmin: false }, () =>
+        app.get(MacroService).execute(macro.id, target.id, 1),
+      );
+      expect(await fresh(target.id)).toMatchObject({
+        assigneeId: null,
+        departmentId: hidden.departmentId,
+      });
     });
 
     it('refuses an inactive profile, also for oneself and with a role resolver', async () => {

@@ -113,6 +113,19 @@ describe('checks on ticket actions', () => {
     expect((await fresh(target.id)).priority).toBe('urgent');
   });
 
+  it('needs the close permission for a status that only has the closed flag', async () => {
+    const statuses = source.getRepository(TicketStatus);
+    const done = await statuses.save({ name: 'Done', slug: 'done' } as Partial<TicketStatus>);
+    await statuses.update(done.id, { isClosed: true, category: null } as any);
+    const target = await ticket();
+    const change = (statusId: number) =>
+      send(`tickets/${target.id}`, { statusId }, 'PUT').then((response) => response.status);
+    expect(await change(done.id)).toBe(403);
+    expect((await fresh(target.id)).statusId).toBe(open.id);
+    await statuses.update(done.id, { isClosed: false, category: 'open' } as any);
+    expect(await change(done.id)).toBe(200);
+  });
+
   it("does not run another agent's personal or an inactive macro", async () => {
     const target = await ticket();
     const macros = source.getRepository(Macro);

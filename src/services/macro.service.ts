@@ -20,6 +20,8 @@ import { macroActionPermissions } from '../access/route-permissions';
 
 const isMove = (action: Record<string, any>) =>
   action.type === 'department' || action.type === 'set_department';
+/** The department the macro leaves the ticket in: its last move counts. */
+const finalMove = (macro: Macro) => macro.actions.filter(isMove).pop();
 
 @Injectable()
 export class MacroService {
@@ -88,11 +90,12 @@ export class MacroService {
 
     await this.authorize(macro, ticket, userId);
 
-    // Department changes come last: they may take the ticket out of the user's sight.
-    const moves = macro.actions.filter(isMove);
-    for (const action of [...macro.actions.filter((action) => !isMove(action)), ...moves]) {
-      await this.executeAction(ticket, action, userId);
+    for (const action of macro.actions) {
+      if (!isMove(action)) await this.executeAction(ticket, action, userId);
     }
+    // The move comes last: it may take the ticket out of the user's sight.
+    const move = finalMove(macro);
+    if (move) await this.executeAction(ticket, move, userId);
 
     // Increment usage count
     await this.macroRepo.update(macroId, { usageCount: () => 'usageCount + 1' });
@@ -118,7 +121,7 @@ export class MacroService {
         }
       }
     }
-    const move = macro.actions.filter(isMove).pop();
+    const move = finalMove(macro);
     const departmentId = move && Number(move.value);
     for (const action of macro.actions) {
       if (action.type !== 'assign' || action.value == null || action.value === '') continue;
@@ -160,8 +163,13 @@ export class MacroService {
         await this.ticketRepo.update(ticket.id, { priority: action.value });
         break;
       case 'department':
-        await this.ticketRepo.update(ticket.id, { departmentId: Number(action.value) });
+      case 'set_department': {
+        // Through TicketService, which unassigns an agent who may not take it there.
+        const departmentId = Number(action.value);
+        if (this.tickets) await this.tickets.update(ticket.id, { departmentId }, userId);
+        else await this.ticketRepo.update(ticket.id, { departmentId });
         break;
+      }
       case 'tags': {
         const raw = Array.isArray(action.value)
           ? action.value
@@ -203,9 +211,6 @@ export class MacroService {
         break;
       case 'set_priority':
         await this.ticketRepo.update(ticket.id, { priority: action.value });
-        break;
-      case 'set_department':
-        await this.ticketRepo.update(ticket.id, { departmentId: action.value });
         break;
       case 'assign':
         await this.ticketRepo.update(ticket.id, { assigneeId: action.value });

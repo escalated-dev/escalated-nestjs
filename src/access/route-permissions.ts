@@ -16,6 +16,8 @@
  * routes, which the plugin guards with its own capability.
  */
 
+import { isSolvedStatus } from '../entities/status-category';
+
 export type PermissionEntry = readonly [method: string, pattern: string, slugs: readonly string[]];
 
 /** Statuses whose change needs `ticket.close` as well as `ticket.edit`. */
@@ -257,6 +259,7 @@ export function isRouteMapped(method: string, path: string): boolean {
 export interface StatusRef {
   slug?: string | null;
   category?: string | null;
+  isClosed?: boolean | null;
 }
 
 export interface RequestFacts {
@@ -271,8 +274,7 @@ async function closing(value: unknown, facts: Pick<RequestFacts, 'status'>): Pro
   if (value === undefined || value === null || value === '') return [];
   if (typeof value === 'string' && CLOSING_STATUSES.includes(value)) return ['ticket.close'];
   const status = await facts.status(value);
-  if (!status) return [];
-  return CLOSING_STATUSES.includes(String(status.slug)) || status.category === 'solved'
+  return isSolvedStatus(status) || CLOSING_STATUSES.includes(String(status?.slug))
     ? ['ticket.close']
     : [];
 }

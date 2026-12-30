@@ -177,12 +177,10 @@ export class EscalatedSchedulerService {
       for (const newsletter of due) {
         // Only while it is still due: it may have been turned back into a draft,
         // rescheduled or taken by another instance since it was selected.
-        const { affected } = await this.newsletterRepo.update(
-          { ...isDue, id: newsletter.id },
-          { status: 'sending' },
-        );
-        if (!affected) continue;
-        await this.newsletterPlanner.plan({ ...newsletter, status: 'sending' });
+        // One that fails stays due and does not hold up the others.
+        await this.newsletterPlanner
+          .plan(newsletter, isDue)
+          .catch((error) => this.logger.error(`Error starting newsletter ${newsletter.id}`, error));
       }
       await this.newsletterDispatcher.dispatchBatch();
     } catch (error) {

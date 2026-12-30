@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { FindOptionsWhere, In, Repository } from 'typeorm';
 import { randomBytes } from 'crypto';
 import { Contact } from '../../entities/contact.entity';
 import { Newsletter, NewsletterDelivery } from '../../entities/newsletter';
@@ -20,23 +20,34 @@ export class NewsletterPlannerService {
     private readonly contacts: Repository<Contact>,
   ) {}
 
-  async plan(newsletter: Newsletter): Promise<void> {
-    if (newsletter.status !== 'sending') {
-      await this.newsletters.update(newsletter.id, { status: 'sending' });
-    }
+  /**
+   * Starts sending: the status `sending` and the deliveries are written
+   * together, so nobody sees one without the other. With `only`, just if the
+   * newsletter still matches it.
+   */
+  async plan(newsletter: Newsletter, only: FindOptionsWhere<Newsletter> = {}): Promise<void> {
+    const rows = await this.deliveriesFor(newsletter);
+    await this.newsletters.manager.transaction(async (manager) => {
+      const { affected } = await manager
+        .withRepository(this.newsletters)
+        .update({ ...only, id: newsletter.id }, { status: 'sending', summary_total: rows.length });
+      if (affected === 0) return;
+      for (let i = 0; i < rows.length; i += 500) {
+        await manager.withRepository(this.deliveries).insert(rows.slice(i, i + 500));
+      }
+    });
+  }
 
+  private async deliveriesFor(newsletter: Newsletter): Promise<Partial<NewsletterDelivery>[]> {
     const list = await this.newsletters
       .createQueryBuilder('n')
       .leftJoinAndSelect('n.targetList', 'list')
       .where('n.id = :id', { id: newsletter.id })
       .getOne();
-    if (!list?.targetList) return;
+    if (!list?.targetList) return [];
 
     const contactIds = await this.segments.resolveSendable(list.targetList);
-    if (contactIds.length === 0) {
-      await this.newsletters.update(newsletter.id, { summary_total: 0 });
-      return;
-    }
+    if (contactIds.length === 0) return [];
 
     const contacts = await this.contacts.find({
       where: { id: In(contactIds) },
@@ -61,10 +72,7 @@ export class NewsletterPlannerService {
       });
     }
 
-    for (let i = 0; i < rows.length; i += 500) {
-      await this.deliveries.insert(rows.slice(i, i + 500));
-    }
-    await this.newsletters.update(newsletter.id, { summary_total: rows.length });
+    return rows;
   }
 
   private token(): string {

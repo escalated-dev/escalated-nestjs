@@ -213,15 +213,17 @@ export class ChatSessionService {
     }
     session.lastActivityAt = new Date();
 
-    await this.ticketService.update(session.ticketId, ticketChanges as any, causerId);
-    const saved = await this.chatSessionRepo.save(session);
+    // The chat first: once the ticket has moved, the caller may see neither.
+    await this.ticketService.update(session.ticketId, ticketChanges as any, causerId, (manager) =>
+      manager.save(ChatSession, session),
+    );
 
     this.eventEmitter.emit(
       ESCALATED_EVENTS.CHAT_TRANSFERRED,
-      new ChatTransferredEvent(saved, fromAgentId, toAgentId, toDepartmentId),
+      new ChatTransferredEvent(session, fromAgentId, toAgentId, toDepartmentId),
     );
 
-    return saved;
+    return session;
   }
 
   /**

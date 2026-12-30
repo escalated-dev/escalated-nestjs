@@ -59,9 +59,10 @@ export class NewsletterRendererService {
    */
   isTrackedLink(delivery: NewsletterDelivery | null, target: string, signature: string): boolean {
     if (!delivery) return false;
-    const expected = this.clickSignature(delivery.tracking_token, target);
-    if (expected && signature.length === expected.length) {
-      if (timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return true;
+    const expected = Buffer.from(this.clickSignature(delivery.tracking_token, target) ?? '');
+    const given = Buffer.from(signature);
+    if (expected.length && given.length === expected.length && timingSafeEqual(given, expected)) {
+      return true;
     }
     if (!delivery.newsletter || !delivery.contact) return false;
     const html = this.renderUntracked(delivery, this.buildContext());

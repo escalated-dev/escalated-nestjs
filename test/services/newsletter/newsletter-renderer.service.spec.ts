@@ -137,6 +137,7 @@ describe('NewsletterRendererService', () => {
       delivery.newsletter.body_markdown = 'changed';
       expect(renderer.isTrackedLink(delivery, target, signature)).toBe(true);
       expect(renderer.isTrackedLink(delivery, target, '')).toBe(false);
+      expect(renderer.isTrackedLink(delivery, target, 'é'.repeat(32))).toBe(false);
       expect(renderer.isTrackedLink(delivery, 'https://evil.example/', signature)).toBe(false);
       const other = { ...delivery, tracking_token: 'other' };
       expect(renderer.isTrackedLink(other, target, signature)).toBe(false);

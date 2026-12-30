@@ -116,11 +116,18 @@ export class AdminNewsletterController {
       }
     }
 
+    // A draft until the planner starts it together with its deliveries.
+    const status = data.status === 'sending' ? 'draft' : data.status;
     const newsletter = await this.newsletters.save(
-      this.newsletters.create({ ...data, created_by: userIdFromRequest(req), sent_by: null }),
+      this.newsletters.create({
+        ...data,
+        status,
+        created_by: userIdFromRequest(req),
+        sent_by: null,
+      }),
     );
     if (data.status === 'sending') {
-      await this.planner.plan(newsletter);
+      await this.planner.plan(newsletter, { status });
     }
     return redirect(`/admin/newsletters/${newsletter.id}`);
   }
@@ -230,17 +237,19 @@ export class AdminNewsletterController {
     if (newsletter.status !== 'draft' || ['scheduled', 'sending'].includes(data.status)) {
       await this.permissions.require(req, 'newsletters.send');
     }
+    // A draft until the planner starts it together with its deliveries.
+    const status = data.status === 'sending' ? 'draft' : data.status;
     // Only while it still has the status checked above: it may have been
     // scheduled or started sending since.
     const saved = await this.newsletters.update(
       { id: newsletter.id, status: newsletter.status },
-      data,
+      { ...data, status },
     );
     if (saved.affected === 0) {
       abort422('This newsletter was changed in the meantime. Reload it and try again.');
     }
     if (data.status === 'sending') {
-      await this.planner.plan({ ...newsletter, ...data });
+      await this.planner.plan(newsletter, { status });
     }
     return redirect(`/admin/newsletters/${newsletter.id}`);
   }
