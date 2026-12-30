@@ -146,18 +146,28 @@ export class NewsletterDispatcherService {
     });
   }
 
-  /** The outcome of a delivery and the count of its newsletter, in one transaction. */
+  /** The outcome of a delivery first: a count that fails must not have it mailed again. */
   private async record(
     delivery: NewsletterDelivery,
     outcome: Partial<NewsletterDelivery>,
   ): Promise<void> {
-    await inTransaction(this.newsletters.manager, async (manager) => {
-      await manager.withRepository(this.deliveries).update(delivery.id, outcome);
-      if (outcome.status !== 'sent') return;
-      await manager
-        .withRepository(this.newsletters)
-        .increment({ id: delivery.newsletter_id }, 'summary_sent', 1);
-    });
+    await inTransaction(this.newsletters.manager, (manager) =>
+      manager.withRepository(this.deliveries).update(delivery.id, outcome),
+    );
+    if (outcome.status !== 'sent') return;
+    try {
+      await inTransaction(this.newsletters.manager, (manager) =>
+        manager
+          .withRepository(this.newsletters)
+          .increment({ id: delivery.newsletter_id }, 'summary_sent', 1),
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Newsletter delivery ${delivery.id} was sent but not counted: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   private formatFrom(d: NewsletterDelivery): string {

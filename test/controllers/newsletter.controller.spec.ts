@@ -106,6 +106,7 @@ describe('Newsletter HTTP smoke tests', () => {
       const newsletters = {
         findOne: jest.fn(async () => ({ id: 3, status })),
         update: jest.fn(async () => ({ affected })),
+        manager: { transaction: (work: any) => work({ withRepository: (repo: any) => repo }) },
       };
       const require = jest.fn(async (_req: unknown, slug: string) => {
         if (denied.includes(slug)) throw new ForbiddenException();
@@ -152,6 +153,7 @@ describe('Newsletter HTTP smoke tests', () => {
       delete: jest.fn(async (criteria: any) => ({
         affected: criteria?.status === 'draft' ? 0 : 1,
       })),
+      manager: { transaction: (work: any) => work({ withRepository: (repo: any) => repo }) },
     };
     const controller = new AdminNewsletterController(
       { enableNewsletters: true, newsletters: {} },

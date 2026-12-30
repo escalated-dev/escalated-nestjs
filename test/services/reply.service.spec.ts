@@ -46,6 +46,7 @@ describe('ReplyService', () => {
             findOne: jest.fn().mockResolvedValue(mockReply),
             find: jest.fn().mockResolvedValue([mockReply]),
             remove: jest.fn().mockResolvedValue(mockReply),
+            manager: { transaction: (work: any) => work({ withRepository: (repo: any) => repo }) },
           },
         },
         {

@@ -14,6 +14,7 @@ import { AgentProfile } from '../entities/agent-profile.entity';
 import { Reply } from '../entities/reply.entity';
 import { TicketService } from './ticket.service';
 import { ReplyService } from './reply.service';
+import { inTransaction } from './transaction';
 import { ChatRoutingService } from './chat-routing.service';
 import {
   ESCALATED_EVENTS,
@@ -109,7 +110,7 @@ export class ChatSessionService {
       lastActivityAt: new Date(),
     });
 
-    const saved = await this.chatSessionRepo.save(session);
+    const saved = await this.save(session);
 
     this.eventEmitter.emit(ESCALATED_EVENTS.CHAT_STARTED, new ChatStartedEvent(saved));
     if (saved.agentId != null) {
@@ -138,19 +139,18 @@ export class ChatSessionService {
       throw new BadRequestException('Chat session is not in a waiting state.');
     }
 
-    session.agentId = agentId;
-    session.status = 'active';
-    session.acceptedAt = new Date();
-
-    // Only while it still waits: of two agents accepting at once, one gets it.
-    const { affected } = await this.chatSessionRepo.update(
-      { id: session.id, status: 'waiting' },
-      { agentId, status: 'active', acceptedAt: session.acceptedAt },
-    );
-    if (affected === 0) {
-      throw new BadRequestException('Chat session is not in a waiting state.');
-    }
-    const saved = await this.findById(sessionId);
+    const saved = await inTransaction(this.chatSessionRepo.manager, async (manager) => {
+      const sessions = manager.withRepository(this.chatSessionRepo);
+      // Only while it still waits: of two agents accepting at once, one gets it.
+      const { affected } = await sessions.update(
+        { id: session.id, status: 'waiting' },
+        { agentId, status: 'active', acceptedAt: new Date() },
+      );
+      if (affected === 0) {
+        throw new BadRequestException('Chat session is not in a waiting state.');
+      }
+      return sessions.findOneByOrFail({ id: session.id });
+    });
 
     this.eventEmitter.emit(ESCALATED_EVENTS.CHAT_ACCEPTED, {
       session: saved,
@@ -253,7 +253,7 @@ export class ChatSessionService {
     );
 
     session.lastActivityAt = new Date();
-    await this.chatSessionRepo.save(session);
+    await this.save(session);
 
     this.eventEmitter.emit(
       ESCALATED_EVENTS.CHAT_MESSAGE,
@@ -276,11 +276,18 @@ export class ChatSessionService {
     session.status = 'ended';
     session.endedAt = new Date();
 
-    const saved = await this.chatSessionRepo.save(session);
+    const saved = await this.save(session);
 
     this.eventEmitter.emit(ESCALATED_EVENTS.CHAT_ENDED, new ChatEndedEvent(saved, causerId));
 
     return saved;
+  }
+
+  /** Committed before anyone is told. */
+  private save(session: ChatSession): Promise<ChatSession> {
+    return inTransaction(this.chatSessionRepo.manager, (manager) =>
+      manager.withRepository(this.chatSessionRepo).save(session),
+    );
   }
 
   async findById(id: number): Promise<ChatSession> {

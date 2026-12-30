@@ -60,6 +60,7 @@ describe('integration: TicketService.create → Workflow routing', () => {
         {
           provide: getRepositoryToken(Ticket),
           useValue: {
+            manager: { transaction: (work: any) => work({ withRepository: (repo: any) => repo }) },
             create: jest.fn().mockReturnValue(mockTicket),
             save: jest.fn().mockResolvedValue(mockTicket),
             findOne: jest.fn().mockResolvedValue(mockTicket),

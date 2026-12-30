@@ -21,7 +21,9 @@ export async function saveInboundWrite<T extends Ticket | Reply>(
 ): Promise<T> {
   const current = delivery.getStore();
   const claim = current?.claim;
-  if (!current || current.committed || !claim?.deliveryKey) return repo.save(entity);
+  if (!current || current.committed || !claim?.deliveryKey) {
+    return inTransaction(repo.manager, (manager) => manager.withRepository(repo).save(entity));
+  }
   const key = claim.deliveryKey;
   const saved = await inTransaction(repo.manager, async (manager) => {
     const inserted = await manager.getRepository(repo.target).save(entity);

@@ -241,7 +241,12 @@ export class AdminNewsletterController {
     const saved =
       data.status === 'sending'
         ? await this.planner.plan(newsletter, unchanged, data)
-        : (await this.newsletters.update(unchanged, data)).affected !== 0;
+        : await inTransaction(
+            this.newsletters.manager,
+            async (manager) =>
+              (await manager.withRepository(this.newsletters).update(unchanged, data)).affected !==
+              0,
+          );
     if (!saved) {
       abort422('This newsletter was changed in the meantime. Reload it and try again.');
     }
@@ -256,7 +261,9 @@ export class AdminNewsletterController {
       abort422('Only drafts can be deleted');
     }
     // Sending may have started since it was read.
-    const { affected } = await this.newsletters.delete({ id: newsletter.id, status: 'draft' });
+    const { affected } = await inTransaction(this.newsletters.manager, (manager) =>
+      manager.withRepository(this.newsletters).delete({ id: newsletter.id, status: 'draft' }),
+    );
     if (affected === 0) abort422('Only drafts can be deleted');
     return redirect('/admin/newsletters');
   }

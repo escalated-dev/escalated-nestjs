@@ -38,9 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A newsletter that is paused, also automatically after too many bounces, is no longer mailed. Its remaining recipients get it only if its status is set back to `sending`. Two overlapping runs no longer mail the same recipient twice.
 - A newsletter that starts sending while it is being deleted is kept.
 - A macro that assigns the ticket without moving it also writes the activity and sends `ticket.assigned`.
-- On SQLite, transactions wait for each other. Inside an open transaction of your own, changing a ticket fails after 5 seconds instead of joining it.
+- On SQLite, transactions wait for each other. Inside an open transaction of your own, creating, changing, merging or answering a ticket and starting, accepting or ending a chat fail after 5 seconds instead of joining it.
 - A newsletter gets the status `sending` together with its deliveries. It could be marked sent before they existed.
-- A ticket change whose ticket was deleted or moved out of the agent's sight in the meantime answers 404 and sends no events. One that was reassigned or moved is checked again and, if that happens twice, answers 409.
+- A ticket change whose ticket was deleted or moved out of the agent's sight in the meantime answers 404 and sends no events. One that was reassigned, moved or given another status is checked again and, if that happens twice, answers 409.
 - A ticket and its tags, custom fields and activity change together or not at all.
 - A scheduled newsletter that is turned back into a draft or rescheduled at the moment it is due is not sent.
 

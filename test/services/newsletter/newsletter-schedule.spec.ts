@@ -152,6 +152,34 @@ describe('starting a newsletter', () => {
     }
   });
 
+  it('keeps an edit and a delete apart from a transaction that is rolled back', async () => {
+    const controller = app.get(AdminNewsletterController, { strict: false });
+    const newsletters = source.getRepository(Newsletter);
+    const request = { user: { id: 1 } };
+    const [edited, deleted] = [await due(), await due()];
+    await newsletters.update([edited.id, deleted.id], { status: 'draft' });
+    const form = {
+      subject: 'Edited',
+      from_email: 'news@example.com',
+      target_list_id: list.id,
+      status: 'draft',
+    };
+    for (const act of [
+      () => controller.update(request, edited.id, form),
+      () => controller.destroy(request, deleted.id),
+    ]) {
+      const other = inTransaction(source.manager, async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        throw new Error('rolled back');
+      }).catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await act();
+      await other;
+    }
+    expect((await newsletters.findOneByOrFail({ id: edited.id })).subject).toBe('Edited');
+    expect(await newsletters.existsBy({ id: deleted.id })).toBe(false);
+  });
+
   describe('mailing the deliveries', () => {
     const planned = async () => {
       const newsletter = await due();
@@ -239,6 +267,29 @@ describe('starting a newsletter', () => {
       await dispatcher(sendMail).dispatchBatch();
       expect(sendMail).toHaveBeenCalledTimes(2);
       expect((await state(newsletter.id)).status).toBe('sent');
+    });
+
+    it('does not mail again what it could not count', async () => {
+      const id = await planned();
+      const sendMail = jest.fn();
+      await source.query(
+        `CREATE TRIGGER no_count BEFORE UPDATE OF summary_sent
+         ON ${source.getMetadata(Newsletter).tableName}
+         BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
+      );
+      const deliveries = source.getRepository(NewsletterDelivery);
+      try {
+        for (let run = 0; run < 3; run++) {
+          await dispatcher(sendMail)
+            .dispatchBatch()
+            .catch(() => undefined);
+          await deliveries.update({ status: 'queued' }, { claimed_at: new Date(0) });
+        }
+      } finally {
+        await source.query('DROP TRIGGER no_count');
+      }
+      expect(sendMail).toHaveBeenCalledTimes(2);
+      expect(await deliveries.countBy({ newsletter_id: id, status: 'sent' })).toBe(2);
     });
 
     it('records what was mailed apart from a transaction that is rolled back', async () => {

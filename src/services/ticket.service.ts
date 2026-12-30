@@ -261,22 +261,16 @@ export class TicketService {
       await this.subjects?.attach(saved, subject.subjectType, subject.subjectId, subject.role);
     if (this.access?.options.targetedSlas) await this.sla?.applyToTicket(saved);
 
-    // Handle tags
-    if (dto.tagIds?.length) {
-      const tags = await this.tagRepo.findBy({ id: In(dto.tagIds) });
-      saved.tags = tags;
-      await this.ticketRepo.save(saved);
-    }
-
-    // Handle custom fields
-    await this.writeCustomFields(saved.id, dto, customValues);
-
-    // Activity log
-    await this.activityRepo.save({
-      ticketId: saved.id,
-      userId: requesterId,
-      action: 'created',
-      description: 'Ticket created',
+    if (dto.tagIds?.length) saved.tags = await this.tagRepo.findBy({ id: In(dto.tagIds) });
+    await inTransaction(this.ticketRepo.manager, async (manager) => {
+      if (dto.tagIds?.length) await manager.withRepository(this.ticketRepo).save(saved);
+      await this.writeCustomFields(saved.id, dto, customValues, manager);
+      await manager.withRepository(this.activityRepo).save({
+        ticketId: saved.id,
+        userId: requesterId,
+        action: 'created',
+        description: 'Ticket created',
+      });
     });
 
     this.eventEmitter.emit(
@@ -655,6 +649,7 @@ export class TicketService {
       id,
       assigneeId: ticket.assigneeId ?? IsNull(),
       departmentId: ticket.departmentId ?? IsNull(),
+      statusId: ticket.statusId ?? IsNull(),
     };
     const custom = this.customFields ? customValues?.length : dto.customFields;
     if (alongside || tags || custom || Object.keys(updateData).length) {
@@ -709,25 +704,28 @@ export class TicketService {
     const source = await this.findById(sourceId);
     const target = await this.findById(targetId);
 
-    await this.ticketRepo.update(sourceId, {
-      isMerged: true,
-      mergedIntoTicketId: targetId,
-    });
+    await inTransaction(this.ticketRepo.manager, async (manager) => {
+      await manager.withRepository(this.ticketRepo).update(sourceId, {
+        isMerged: true,
+        mergedIntoTicketId: targetId,
+      });
 
-    await this.activityRepo.save({
-      ticketId: sourceId,
-      userId,
-      action: 'merged',
-      newValue: { mergedIntoTicketId: targetId },
-      description: `Merged into ticket #${target.referenceNumber}`,
-    });
+      const activity = manager.withRepository(this.activityRepo);
+      await activity.save({
+        ticketId: sourceId,
+        userId,
+        action: 'merged',
+        newValue: { mergedIntoTicketId: targetId },
+        description: `Merged into ticket #${target.referenceNumber}`,
+      });
 
-    await this.activityRepo.save({
-      ticketId: targetId,
-      userId,
-      action: 'merge_received',
-      newValue: { mergedFromTicketId: sourceId },
-      description: `Received merge from ticket #${source.referenceNumber}`,
+      await activity.save({
+        ticketId: targetId,
+        userId,
+        action: 'merge_received',
+        newValue: { mergedFromTicketId: sourceId },
+        description: `Received merge from ticket #${source.referenceNumber}`,
+      });
     });
 
     this.eventEmitter.emit(
@@ -753,13 +751,15 @@ export class TicketService {
       { account: accountIdentity({ type: original.accountType, id: original.accountId }) },
     );
 
-    await this.activityRepo.save({
-      ticketId: original.id,
-      userId,
-      action: 'split',
-      newValue: { newTicketId: newTicket.id },
-      description: `Ticket split, new ticket #${newTicket.referenceNumber} created`,
-    });
+    await inTransaction(this.ticketRepo.manager, (manager) =>
+      manager.withRepository(this.activityRepo).save({
+        ticketId: original.id,
+        userId,
+        action: 'split',
+        newValue: { newTicketId: newTicket.id },
+        description: `Ticket split, new ticket #${newTicket.referenceNumber} created`,
+      }),
+    );
 
     this.eventEmitter.emit(
       ESCALATED_EVENTS.TICKET_SPLIT,

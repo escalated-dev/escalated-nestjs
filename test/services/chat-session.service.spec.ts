@@ -50,6 +50,8 @@ describe('ChatSessionService', () => {
             save: jest.fn().mockResolvedValue(mockSession),
             update: jest.fn().mockResolvedValue({ affected: 1 }),
             findOne: jest.fn().mockResolvedValue(mockSession),
+            findOneByOrFail: jest.fn().mockResolvedValue(mockSession),
+            manager: { transaction: (work: any) => work({ withRepository: (repo: any) => repo }) },
             find: jest.fn().mockResolvedValue([mockSession]),
             count: jest.fn().mockResolvedValue(1),
           },

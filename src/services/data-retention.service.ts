@@ -160,11 +160,11 @@ export class DataRetentionService {
       closedTickets = await this.countExpiredTickets(this.manager, ticketCutoff);
       if (!dryRun && closedTickets > 0) {
         for (;;) {
-          const ids = await this.expiredTicketIds(this.manager, ticketCutoff, BATCH);
-          if (!ids.length) break;
-          const paths = await inTransaction(this.manager, (manager) =>
-            this.deleteTickets(manager, ids),
-          );
+          const paths = await inTransaction(this.manager, async (manager) => {
+            const ids = await this.expiredTicketIds(manager, ticketCutoff, BATCH);
+            return ids.length ? this.deleteTickets(manager, ids) : null;
+          });
+          if (!paths) break;
           await this.deleteFiles(paths);
         }
       }
@@ -188,16 +188,18 @@ export class DataRetentionService {
     const where = { createdAt: LessThan(cutoff) };
     const count = await repo.count({ where });
     while (!dryRun) {
-      const rows = await repo.find({
-        select: { id: true, filePath: true },
-        where,
-        order: { id: 'ASC' },
-        take: BATCH,
+      const rows = await inTransaction(this.manager, async (manager) => {
+        const attachments = manager.getRepository(Attachment);
+        const expired = await attachments.find({
+          select: { id: true, filePath: true },
+          where,
+          order: { id: 'ASC' },
+          take: BATCH,
+        });
+        if (expired.length) await attachments.delete({ id: In(expired.map((row) => row.id)) });
+        return expired;
       });
       if (!rows.length) break;
-      await inTransaction(this.manager, (manager) =>
-        manager.getRepository(Attachment).delete({ id: In(rows.map((row) => row.id)) }),
-      );
       await this.deleteFiles(rows.map((row) => row.filePath));
     }
     return count;

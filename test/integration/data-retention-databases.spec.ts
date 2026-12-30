@@ -369,6 +369,31 @@ describe.each(databases)('data retention purge on %s', (_name, options) => {
     expect(await attachments.existsBy({ id })).toBe(false);
   });
 
+  it('purges by what is committed, not by a change that is rolled back', async () => {
+    const remove = jest.fn(async () => undefined);
+    const purge = new DataRetentionService(settings, source.getRepository(Ticket), {
+      importAttachmentStorage: { name: 'spy', put: async () => 'x', delete: remove },
+    } as any);
+    await settings.set('retention_attachments', '1_year');
+    const { id } = await source.getRepository(Attachment).save({
+      ticketId: (await ticket(open, null)).id,
+      fileName: 'b.txt',
+      filePath: 'fresh.txt',
+      mimeType: 'text/plain',
+      fileSize: 1,
+    } as Partial<Attachment>);
+    const other = inTransaction(source.manager, async (manager) => {
+      await manager.update(Attachment, id, { createdAt: ago(2 * 365) });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      throw new Error('rolled back');
+    }).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await purge.purgeExpired({ now });
+    await other;
+    expect(remove).not.toHaveBeenCalledWith('fresh.txt');
+    expect(await source.getRepository(Attachment).existsBy({ id })).toBe(true);
+  });
+
   it('deletes attachments, audit logs and expired guest codes past their cutoffs', async () => {
     await settings.set('retention_attachments', '1_year');
     await settings.set('retention_audit_logs', '90_days');

@@ -1,7 +1,9 @@
 import { INestApplication } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { DataSource, EntityManager } from 'typeorm';
 import {
   AgentProfile,
+  ChatSession,
   KbArticle,
   KbCategory,
   Macro,
@@ -11,10 +13,16 @@ import {
   SideConversation,
   SideConversationReply,
   Ticket,
+  TicketActivity,
   TicketLink,
   TicketStatus,
 } from '../../src/entities';
 import { seedRolesAndPermissions } from '../../src/access/permission-seed';
+import { ESCALATED_EVENTS } from '../../src/events/escalated.events';
+import { ChatSessionService } from '../../src/services/chat-session.service';
+import { ReplyService } from '../../src/services/reply.service';
+import { TicketService } from '../../src/services/ticket.service';
+import { inTransaction } from '../../src/services/transaction';
 import { apiFetch, bootUi, CUSTOMER } from './ui-harness';
 
 jest.setTimeout(120000);
@@ -124,6 +132,77 @@ describe('checks on ticket actions', () => {
     expect((await fresh(target.id)).statusId).toBe(open.id);
     await statuses.update(done.id, { isClosed: false, category: 'open' } as any);
     expect(await change(done.id)).toBe(200);
+  });
+
+  /** Runs `act` while someone else's transaction, which is rolled back, is open. */
+  const duringRollback = async <T>(
+    act: () => Promise<T>,
+    change: (manager: EntityManager) => Promise<unknown> = async () => undefined,
+  ): Promise<T> => {
+    const other = inTransaction(source.manager, async (manager) => {
+      await change(manager);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      throw new Error('rolled back');
+    }).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    try {
+      return await act();
+    } finally {
+      await other;
+    }
+  };
+
+  it('closes a ticket by the status it has, not by one that is rolled back', async () => {
+    const target = await ticket();
+    const closed = await source.getRepository(TicketStatus).findOneByOrFail({ slug: 'closed' });
+    const statusId = closed.id;
+    await duringRollback(
+      () => app.get(TicketService).update(target.id, { statusId }, COLLEAGUE),
+      (manager) => manager.update(Ticket, target.id, { statusId }),
+    );
+    const saved = await fresh(target.id);
+    expect(saved.statusId).toBe(statusId);
+    expect(saved.closedAt).not.toBeNull();
+    const activities = source.getRepository(TicketActivity);
+    expect(await activities.countBy({ ticketId: target.id })).toBe(1);
+  });
+
+  it('announces an accepted chat only once it is committed', async () => {
+    const chats = source.getRepository(ChatSession);
+    const { id } = await chats.save({
+      ticketId: (await ticket()).id,
+      status: 'waiting',
+      lastActivityAt: new Date(),
+    } as Partial<ChatSession>);
+    const accepted = jest.fn();
+    app.get(EventEmitter2).once(ESCALATED_EVENTS.CHAT_ACCEPTED, accepted);
+    await duringRollback(() => app.get(ChatSessionService).accept(id, COLLEAGUE));
+    const active = { id, status: 'active', agentId: COLLEAGUE };
+    expect(accepted.mock.calls[0][0].session).toMatchObject(active);
+    expect(await chats.findOneByOrFail({ id })).toMatchObject(active);
+  });
+
+  it('keeps announced tickets, replies, merges and chats when another transaction is rolled back', async () => {
+    const tickets = app.get(TicketService);
+    const chats = app.get(ChatSessionService);
+    const target = await ticket();
+    const dto = { subject: 'Kept', description: 'x' } as any;
+    const created = await duringRollback(() => tickets.create(dto, CUSTOMER));
+    await duringRollback(() => app.get(ReplyService).create(created.id, { body: 'Hi' }, COLLEAGUE));
+    await duringRollback(() => tickets.merge(created.id, target.id, COLLEAGUE));
+    const part = await duringRollback(() => tickets.split(target.id, [], COLLEAGUE));
+    const chat = await duringRollback(() => chats.start('Visitor', 'v@example.com', 'Hi'));
+    await duringRollback(() => chats.end(chat.id));
+
+    expect(await fresh(created.id)).toMatchObject({ mergedIntoTicketId: target.id });
+    expect((await fresh(created.id)).firstRespondedAt).not.toBeNull();
+    expect(await source.getRepository(Reply).countBy({ ticketId: created.id })).toBe(1);
+    const activities = source.getRepository(TicketActivity);
+    expect(await activities.countBy({ ticketId: created.id })).toBe(3);
+    expect(await activities.countBy({ ticketId: target.id })).toBe(2);
+    expect(await fresh(part.id)).toBeDefined();
+    const saved = await source.getRepository(ChatSession).findOneByOrFail({ id: chat.id });
+    expect(saved.status).toBe('ended');
   });
 
   it('changes a ticket only together with its activity', async () => {
