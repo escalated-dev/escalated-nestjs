@@ -126,6 +126,20 @@ describe('checks on ticket actions', () => {
     expect(await change(done.id)).toBe(200);
   });
 
+  it('changes a ticket only together with its activity', async () => {
+    const target = await ticket();
+    await source.query(
+      `CREATE TRIGGER no_activity BEFORE INSERT ON escalated_ticket_activities
+       BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
+    );
+    const change = () => send(`tickets/${target.id}`, { priority: 'high' }, 'PUT');
+    expect((await change()).status).toBe(500);
+    expect((await fresh(target.id)).priority).toBe('low');
+    await source.query('DROP TRIGGER no_activity');
+    expect((await change()).status).toBe(200);
+    expect((await fresh(target.id)).priority).toBe('high');
+  });
+
   it('changes nothing for a macro that names a deleted department', async () => {
     const target = await ticket();
     const macro = await source.getRepository(Macro).save({

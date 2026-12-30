@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Not, Repository } from 'typeorm';
+import { EntityManager, In, Not, Repository } from 'typeorm';
 import { CustomField } from '../entities/custom-field.entity';
 import { CustomFieldValue } from '../entities/custom-field-value.entity';
 import { UiValidationException } from '../ui/inertia.interceptor';
@@ -567,19 +567,24 @@ export class CustomFieldService {
     return pending;
   }
 
-  /** Writes checked values for a ticket: null deletes, anything else upserts. */
-  async saveTicketValues(ticketId: number, values: PendingCustomFieldValues): Promise<void> {
+  /** Writes checked values for a ticket: null deletes, anything else upserts. With `manager`, in its transaction. */
+  async saveTicketValues(
+    ticketId: number,
+    values: PendingCustomFieldValues,
+    manager?: EntityManager,
+  ): Promise<void> {
+    const stored = manager?.withRepository(this.valueRepo) ?? this.valueRepo;
     for (const { field, value } of values) {
-      const existing = await this.valueRepo.findOne({
+      const existing = await stored.findOne({
         where: { customFieldId: field.id, entityType: TICKET_CONTEXT, entityId: ticketId },
       });
       if (value === null) {
-        if (existing) await this.valueRepo.remove(existing);
+        if (existing) await stored.remove(existing);
       } else if (existing) {
         existing.value = value;
-        await this.valueRepo.save(existing);
+        await stored.save(existing);
       } else {
-        await this.valueRepo.save({
+        await stored.save({
           customFieldId: field.id,
           entityType: TICKET_CONTEXT,
           entityId: ticketId,

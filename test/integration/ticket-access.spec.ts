@@ -342,6 +342,80 @@ describe('configurable ticket access over HTTP', () => {
       }
     });
 
+    it('checks again when the ticket was reassigned or moved during the check, then gives up', async () => {
+      const tickets = app.get(TicketService);
+      const rows = source.getRepository(Ticket);
+      const target = await inOwn();
+      await rows.update(target.id, { assigneeId: OWN_AGENT });
+      const canTake = tickets.canTake.bind(tickets);
+      const during = (assigneeId: number) =>
+        (async (...args: Parameters<typeof canTake>) => {
+          const answer = await canTake(...args);
+          await rows.update(target.id, { assigneeId });
+          return answer;
+        }) as typeof canTake;
+      const move = () =>
+        tickets.update(target.id, { departmentId: hidden.departmentId } as any, ADMIN);
+      const check = jest.spyOn(tickets, 'canTake');
+
+      check.mockImplementationOnce(during(ADMIN)).mockImplementationOnce(during(OTHER_AGENT));
+      await expect(move()).rejects.toThrow('changed in the meantime');
+      expect((await fresh(target.id)).departmentId).toBe(visible.departmentId);
+
+      await rows.update(target.id, { assigneeId: OWN_AGENT });
+      check.mockImplementationOnce(during(OTHER_AGENT));
+      await move();
+      check.mockRestore();
+      expect(await fresh(target.id)).toMatchObject({
+        assigneeId: OTHER_AGENT,
+        departmentId: hidden.departmentId,
+      });
+      const log = await source.getRepository(TicketActivity).findBy({ ticketId: target.id });
+      expect(log.map((entry) => entry.action)).toEqual(['department_changed']);
+    });
+
+    it('keeps the assignee when the role resolver fails, and drops one it does not know', async () => {
+      access.options.visibility = 'all';
+      const tickets = app.get(TicketService);
+      const target = await inOwn();
+      await source.getRepository(Ticket).update(target.id, { assigneeId: OWN_AGENT });
+      const move = () =>
+        tickets.update(target.id, { departmentId: hidden.departmentId } as any, ADMIN);
+      const resolver = jest.spyOn(access.options.ticketAccess!, 'resolveUser');
+      resolver.mockRejectedValueOnce(new Error('directory offline'));
+      await expect(move()).rejects.toThrow('directory offline');
+      expect(await fresh(target.id)).toMatchObject({
+        assigneeId: OWN_AGENT,
+        departmentId: visible.departmentId,
+      });
+      resolver.mockResolvedValueOnce(null);
+      await move();
+      resolver.mockRestore();
+      expect(await fresh(target.id)).toMatchObject({
+        assigneeId: null,
+        departmentId: hidden.departmentId,
+      });
+    });
+
+    it('does not return a ticket that left the sight of the caller while its tags changed', async () => {
+      const tickets = app.get(TicketService);
+      const target = await inOwn();
+      const check = jest
+        .spyOn(tickets as any, 'checkCustomFields')
+        .mockImplementationOnce(async () => {
+          await access.withActor(null, () =>
+            source.getRepository(Ticket).update(target.id, { departmentId: hidden.departmentId }),
+          );
+          return null;
+        });
+      await expect(
+        access.withActor({ id: 1, isAgent: true, isAdmin: false }, () =>
+          tickets.update(target.id, { tagIds: [] } as any, 1),
+        ),
+      ).rejects.toThrow('not found');
+      check.mockRestore();
+    });
+
     it('reports a ticket that left the sight of the caller during the change, and no event', async () => {
       const updated = jest.fn();
       app.get(EventEmitter2).on(ESCALATED_EVENTS.TICKET_UPDATED, updated);

@@ -29,6 +29,9 @@ export interface TicketActor {
   account?: AccountIdentity | null;
 }
 
+/** `resolveUser` answered that there is no such user, as opposed to failing. */
+export class UnknownUserError extends Error {}
+
 export function accountIdentity(value: unknown): { type: string; id: string } | null {
   if (!value || typeof value !== 'object') return null;
   const { type, id } = value as AccountIdentity;
@@ -117,8 +120,9 @@ export class TicketAccess {
 
   async resolveUser(id: UserId): Promise<TicketActor | null> {
     const actor = await this.options.ticketAccess?.resolveUser(id);
+    if (!actor)
+      throw new UnknownUserError('ticketAccess.resolveUser must return the requested user');
     if (
-      !actor ||
       typeof actor.isAgent !== 'boolean' ||
       typeof actor.isAdmin !== 'boolean' ||
       String(actor.id) !== String(id)
@@ -165,7 +169,10 @@ export class TicketAccess {
     departmentId?: number | null,
   ): Promise<boolean> {
     if (!this.enabled()) return true;
-    let actor = await this.resolveUser(id);
+    let actor = await this.resolveUser(id).catch((error) => {
+      if (error instanceof UnknownUserError) return null;
+      throw error;
+    });
     if (actor && departmentId !== undefined) {
       actor = { ...actor };
       this.destinations.set(actor, departmentId === null ? null : Number(departmentId));

@@ -13,6 +13,7 @@ import { EscalatedSchedulerService } from '../../../src/scheduling/escalated-sch
 import { ContactSegmentResolverService } from '../../../src/services/newsletter/contact-segment-resolver.service';
 import { NewsletterDispatcherService } from '../../../src/services/newsletter/newsletter-dispatcher.service';
 import { NewsletterPlannerService } from '../../../src/services/newsletter/newsletter-planner.service';
+import { NewsletterRendererService } from '../../../src/services/newsletter/newsletter-renderer.service';
 import { bootEscalatedModule } from '../../integration/boot-escalated-module';
 
 jest.setTimeout(60000);
@@ -148,5 +149,46 @@ describe('starting a newsletter', () => {
     for (const { id } of sent) {
       expect(await state(id)).toEqual({ status: 'sending', deliveries: 2 });
     }
+  });
+
+  describe('mailing the deliveries', () => {
+    const planned = async () => {
+      const newsletter = await due();
+      await app.get(NewsletterPlannerService, { strict: false }).plan(newsletter);
+      return newsletter.id;
+    };
+    /** Another process sharing the database, with a mailer that only counts. */
+    const dispatcher = (sendMail: jest.Mock) =>
+      new NewsletterDispatcherService(
+        { enableNewsletters: true },
+        source.getRepository(Newsletter),
+        source.getRepository(NewsletterDelivery),
+        app.get(NewsletterRendererService, { strict: false }),
+        { sendMail } as any,
+      );
+
+    // Deliveries of the tests above are not wanted here.
+    beforeEach(() => source.getRepository(NewsletterDelivery).clear());
+
+    it('leaves the deliveries of a paused newsletter alone', async () => {
+      const id = await planned();
+      const sendMail = jest.fn();
+      await source.getRepository(Newsletter).update(id, { status: 'paused' });
+      await dispatcher(sendMail).dispatchBatch();
+      expect(sendMail).not.toHaveBeenCalled();
+      await source.getRepository(Newsletter).update(id, { status: 'sending' });
+      await dispatcher(sendMail).dispatchBatch();
+      expect(sendMail).toHaveBeenCalledTimes(2);
+    });
+
+    it('mails each delivery once when two runs overlap', async () => {
+      await planned();
+      const sendMail = jest.fn();
+      await Promise.all([1, 2].map(() => dispatcher(sendMail).dispatchBatch()));
+      expect(sendMail.mock.calls.map(([mail]) => mail.to).sort()).toEqual([
+        'a@example.com',
+        'b@example.com',
+      ]);
+    });
   });
 });

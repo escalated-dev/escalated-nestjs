@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Not, Repository } from 'typeorm';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Reply } from '../entities/reply.entity';
 import { saveInboundWrite } from './email/inbound-write';
@@ -77,12 +77,14 @@ export class ReplyService {
           })
         : null;
 
+    // A note is internal, also when the flag is left out.
+    const internal = dto.isInternal || dto.type === 'note';
     const reply = this.replyRepo.create({
       ticketId,
       userId,
       body: dto.body,
       type: dto.type || 'reply',
-      isInternal: dto.isInternal || false,
+      isInternal: internal,
       metadata: options.metadata ?? null,
     });
 
@@ -99,7 +101,7 @@ export class ReplyService {
     }
 
     // Track first response for SLA
-    if (!ticket.firstRespondedAt && !dto.isInternal && ticket.requesterId !== userId) {
+    if (!ticket.firstRespondedAt && !internal && ticket.requesterId !== userId) {
       await this.ticketRepo.update(ticketId, { firstRespondedAt: new Date() });
     }
 
@@ -107,8 +109,8 @@ export class ReplyService {
     await this.activityRepo.save({
       ticketId,
       userId,
-      action: dto.isInternal ? 'internal_note_added' : 'reply_added',
-      description: dto.isInternal ? 'Internal note added' : 'Reply added',
+      action: internal ? 'internal_note_added' : 'reply_added',
+      description: internal ? 'Internal note added' : 'Reply added',
     });
 
     // Attach a resolved author so the broadcast payload carries a display name
@@ -152,6 +154,7 @@ export class ReplyService {
     const where: any = { ticketId };
     if (!includeInternal) {
       where.isInternal = false;
+      where.type = Not('note');
     }
 
     return this.replyRepo.find({

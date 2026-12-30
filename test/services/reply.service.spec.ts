@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { Not } from 'typeorm';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ReplyService } from '../../src/services/reply.service';
@@ -190,7 +191,7 @@ describe('ReplyService', () => {
     it('should exclude internal replies', async () => {
       await service.findByTicketId(1, false);
       expect(replyRepo.find).toHaveBeenCalledWith({
-        where: { ticketId: 1, isInternal: false },
+        where: { ticketId: 1, isInternal: false, type: Not('note') },
         relations: { attachments: true },
         order: { createdAt: 'ASC' },
       });

@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, IsNull, LessThan, LessThanOrEqual, Repository } from 'typeorm';
+import { IsNull, LessThan, LessThanOrEqual, Repository } from 'typeorm';
 import { MailerService } from '@nestjs-modules/mailer';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../../config/escalated.config';
 import { Newsletter, NewsletterDelivery } from '../../entities/newsletter';
@@ -38,10 +38,12 @@ export class NewsletterDispatcherService {
       return;
     }
 
+    // Not those of a newsletter that was paused meanwhile.
+    const waiting = { status: 'pending' as const, newsletter: { status: 'sending' as const } };
     const pending = await this.deliveries.find({
       where: [
-        { status: 'pending', next_attempt_at: IsNull() },
-        { status: 'pending', next_attempt_at: LessThanOrEqual(new Date()) },
+        { ...waiting, next_attempt_at: IsNull() },
+        { ...waiting, next_attempt_at: LessThanOrEqual(new Date()) },
       ],
       order: { id: 'ASC' as const },
       take: Math.min(batchSize, allowance),
@@ -53,13 +55,18 @@ export class NewsletterDispatcherService {
       return;
     }
 
-    await this.deliveries.update(
-      { id: In(pending.map((d) => d.id)) },
-      { status: 'queued', claimed_at: new Date() },
-    );
-    this.incrementSentThisMinute(pending.length);
-
+    // Another run may have found the same ones; each is sent by the run that claims it.
+    const claimed: NewsletterDelivery[] = [];
     for (const delivery of pending) {
+      const { affected } = await this.deliveries.update(
+        { id: delivery.id, status: 'pending' },
+        { status: 'queued', claimed_at: new Date() },
+      );
+      if (affected !== 0) claimed.push(delivery);
+    }
+    this.incrementSentThisMinute(claimed.length);
+
+    for (const delivery of claimed) {
       await this.dispatchOne(delivery);
     }
 

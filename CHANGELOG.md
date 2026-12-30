@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A status with the closed flag set needs `ticket.close`, whatever its slug or category.
 - A macro runs only for someone who can see it in the list: shared, or their own.
 - The customer knowledge base lists only published articles in its categories.
+- A reply of type `note` is internal even without `isInternal`. Guests and customers no longer see such notes, or their attachments.
 - Side conversations and ticket links can be changed only through a ticket they belong to.
 
 ### Fixed
@@ -34,8 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Of two agents accepting a chat at the same moment, only one gets it.
 - Knowledge base feedback counts once per article for each signed-in user, or each client address when the request has no `req.user`, and only on published articles. Votes are remembered in `escalated_sso_message_ids`. Without that table (its migration belongs to SSO) each process remembers the latest 10,000 until it restarts.
 - A chat can be transferred to a department the agent cannot see. The chat and its ticket change together or not at all.
+- A newsletter that is paused, also automatically after too many bounces, is no longer mailed. Its remaining recipients get it only if its status is set back to `sending`. Two overlapping runs no longer mail the same recipient twice.
 - A newsletter gets the status `sending` together with its deliveries. It could be marked sent before they existed.
-- A ticket change whose ticket was deleted or moved out of the agent's sight in the meantime answers 404 and sends no events.
+- A ticket change whose ticket was deleted or moved out of the agent's sight in the meantime answers 404 and sends no events. One that was reassigned or moved is checked again and, if that happens twice, answers 409.
+- A ticket and its tags, custom fields and activity change together or not at all.
 - A scheduled newsletter that is turned back into a draft or rescheduled at the moment it is due is not sent.
 
 ### Upgrading

@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { In, Repository } from 'typeorm';
+import { In, Not, Repository } from 'typeorm';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
 import { Ticket } from '../entities/ticket.entity';
 import { Reply } from '../entities/reply.entity';
@@ -197,7 +197,7 @@ export class MobileGuestTicketsService {
 
     const replies = withReplies
       ? await this.replies.find({
-          where: { ticketId: ticket.id, isInternal: false },
+          where: { ticketId: ticket.id, isInternal: false, type: Not('note') },
           relations: { attachments: true },
           order: { createdAt: 'DESC', id: 'DESC' },
         })

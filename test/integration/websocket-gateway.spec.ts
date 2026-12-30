@@ -148,6 +148,26 @@ describe('websocket gateway authentication and scoping', () => {
     expect(await room()).toHaveLength(1);
   });
 
+  it('waits for an adapter that joins and leaves asynchronously', async () => {
+    const done: string[] = [];
+    const slowly = (name: string, ms: number) => async () => {
+      await settle(ms);
+      done.push(name);
+    };
+    const client = {
+      id: 'x',
+      data: {},
+      join: slowly('join', 50),
+      leave: slowly('leave', 0),
+    } as any;
+    const gateway = app.get(EscalatedGateway);
+    await Promise.all([
+      gateway.handleJoinPlugin(client, { channel: 'a' }),
+      gateway.handleLeavePlugin(client, { channel: 'a' }),
+    ]);
+    expect(done).toEqual(['join', 'leave']);
+  });
+
   it('identifies each socket once per event', async () => {
     const ticket = await newTicket(CUSTOMER);
     await open({ userId: AGENT });
@@ -221,14 +241,19 @@ describe('websocket gateway authentication and scoping', () => {
     await settle();
 
     await tickets.update(own.id, { assigneeId: AGENT } as any, AGENT);
-    await tickets.update(own.id, { priority: 'high', ticketType: 'task' } as any, AGENT);
+    const change = { priority: 'high', ticketType: 'task', description: 'More' };
+    await tickets.update(own.id, change as any, AGENT);
     await replies.create(own.id, { body: 'Answer', type: 'reply' } as any, AGENT);
     await replies.create(own.id, { body: 'Thanks', type: 'reply' } as any, CUSTOMER);
     await settle();
 
     const updates = customer.events.filter((e) => e.name === 'ticket:updated');
     expect(updates).toHaveLength(1);
-    expect(updates[0].payload.changes).toEqual({ priority: { old: 'medium', new: 'high' } });
+    expect(updates[0].payload.changes).toEqual({
+      priority: { old: 'medium', new: 'high' },
+      ticketType: { old: 'question', new: 'task' },
+      description: { old: 'Details', new: 'More' },
+    });
     expect(updates[0].payload.ticket).toMatchObject({ id: own.id, priority: 'high' });
     for (const key of ['assigneeId', 'metadata', 'slaPolicyId', 'contactId'])
       expect(updates[0].payload.ticket).not.toHaveProperty(key);

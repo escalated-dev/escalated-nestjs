@@ -82,11 +82,13 @@ describe('Newsletter engine services', () => {
         ),
         update: jest.fn(async (criteria: any, patch: any) => {
           const ids = idsFromCriteria(criteria);
-          for (const row of rows) {
-            if (ids.includes(row.id) || (criteria.status && row.status === criteria.status)) {
-              Object.assign(row, patch);
-            }
-          }
+          const matching = rows.filter(
+            (row) =>
+              (!ids.length || ids.includes(row.id)) &&
+              (!criteria.status || row.status === criteria.status),
+          );
+          for (const row of matching) Object.assign(row, patch);
+          return { affected: matching.length };
         }),
         count: jest.fn(async (opts: any) => {
           const where = Array.isArray(opts.where) ? opts.where : [opts.where];

@@ -155,7 +155,7 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
   ): Promise<void> {
     await this.inOrder(client, async () => {
       if (!(await this.socketCanSee(client, data?.ticketId))) return;
-      client.join(`ticket:${data.ticketId}`);
+      await client.join(`ticket:${data.ticketId}`);
       this.logger.log(`Client ${client.id} joined ticket:${data.ticketId}`);
     });
   }
@@ -165,9 +165,7 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { ticketId: number },
   ): Promise<void> {
-    await this.inOrder(client, () => {
-      client.leave(`ticket:${data.ticketId}`);
-    });
+    await this.inOrder(client, () => client.leave(`ticket:${data.ticketId}`));
   }
 
   @SubscribeMessage('join:agent')
@@ -179,7 +177,7 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
       const actor = await this.socketActor(client);
       if (!actor || (!actor.isAgent && !actor.isAdmin)) return;
       if (data?.agentId == null || String(actor.id) !== String(data.agentId)) return;
-      client.join(`agent:${data.agentId}`);
+      await client.join(`agent:${data.agentId}`);
     });
   }
 
@@ -190,9 +188,7 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     @MessageBody() data: { channel: string },
   ): Promise<void> {
     if (typeof data?.channel !== 'string' || !data.channel) return;
-    await this.inOrder(client, () => {
-      client.join(`plugin.${data.channel}`);
-    });
+    await this.inOrder(client, () => client.join(`plugin.${data.channel}`));
   }
 
   @SubscribeMessage('leave:plugin')
@@ -201,9 +197,7 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     @MessageBody() data: { channel: string },
   ): Promise<void> {
     if (typeof data?.channel !== 'string' || !data.channel) return;
-    await this.inOrder(client, () => {
-      client.leave(`plugin.${data.channel}`);
-    });
+    await this.inOrder(client, () => client.leave(`plugin.${data.channel}`));
   }
 
   /**
@@ -337,7 +331,7 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
   ): Promise<void> {
     await this.inOrder(client, async () => {
       if (!(await this.socketCanSeeChat(client, data?.sessionId))) return;
-      client.join(`chat:${data.sessionId}`);
+      await client.join(`chat:${data.sessionId}`);
       this.logger.log(`Client ${client.id} joined chat:${data.sessionId}`);
     });
   }
@@ -347,16 +341,14 @@ export class EscalatedGateway implements OnGatewayConnection, OnGatewayDisconnec
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { sessionId: number },
   ): Promise<void> {
-    await this.inOrder(client, () => {
-      client.leave(`chat:${data.sessionId}`);
-    });
+    await this.inOrder(client, () => client.leave(`chat:${data.sessionId}`));
   }
 
   @SubscribeMessage('join:chat-queue')
   async handleJoinChatQueue(@ConnectedSocket() client: Socket): Promise<void> {
     await this.inOrder(client, async () => {
       if (!(await this.isStaff(client))) return;
-      client.join('chat-queue');
+      await client.join('chat-queue');
     });
   }
 

@@ -385,6 +385,10 @@ describe('mobile guest API', () => {
       { body: 'Secret note', isInternal: true, type: 'note' },
       staffId,
     );
+    const note = await replies.create(ticket.id, { body: 'Secret note', type: 'note' }, staffId);
+    expect(note.isInternal).toBe(true);
+    // As earlier versions stored such a note.
+    await source.getRepository(Reply).update(note.id, { isInternal: false });
     await new Promise((resolve) => setTimeout(resolve, 1100));
     await replies.create(ticket.id, { body: 'Agent answer', type: 'reply' }, staffId);
 

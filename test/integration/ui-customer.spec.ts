@@ -2,6 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import {
   Department,
+  Attachment,
   Reply,
   SatisfactionRating,
   Ticket,
@@ -252,6 +253,17 @@ describe('customer screens (ui.enabled)', () => {
         type: 'note',
         isInternal: true,
       });
+      // A note without the internal flag, as earlier versions stored it.
+      const unflagged = await source
+        .getRepository(Reply)
+        .save({ ticketId: ticket.id, userId: AGENT, body: 'secret note', type: 'note' });
+      await source.getRepository(Attachment).save({
+        replyId: unflagged.id,
+        fileName: 'secret.pdf',
+        filePath: 'secret.pdf',
+        mimeType: 'application/pdf',
+        fileSize: 1,
+      });
 
       const result = await page(
         base,
@@ -268,7 +280,7 @@ describe('customer screens (ui.enabled)', () => {
         satisfaction_rating: null,
       });
       expect(shown.replies.map((r: any) => r.body)).toEqual(['We replied']);
-      expect(JSON.stringify(shown)).not.toContain('secret note');
+      expect(JSON.stringify(shown)).not.toContain('secret');
       expect(shown).not.toHaveProperty('assignee');
       expect(shown).not.toHaveProperty('guestAccessToken');
     });

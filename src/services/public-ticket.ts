@@ -16,6 +16,7 @@ const PUBLIC_CHANGES = [
   'status',
   'statusId',
   'priority',
+  'ticketType',
   'departmentId',
   'tags',
 ];
