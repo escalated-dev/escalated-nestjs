@@ -26,12 +26,12 @@ deploys install from) so installs from the lockfile keep working. The
 runs the same build and checks the release commit first.
 
 ```bash
-git clone --depth 1 --branch v1.2.19 https://github.com/escalated-dev/escalated-nestjs.git ../escalated-nestjs
+git clone --depth 1 --branch v1.2.20 https://github.com/escalated-dev/escalated-nestjs.git ../escalated-nestjs
 npm --prefix ../escalated-nestjs ci
 npm --prefix ../escalated-nestjs run build
 mkdir -p escalated-packages
 npm pack ../escalated-nestjs --pack-destination escalated-packages
-npm install ./escalated-packages/escalated-dev-escalated-nestjs-1.2.19.tgz
+npm install ./escalated-packages/escalated-dev-escalated-nestjs-1.2.20.tgz
 ```
 
 For a later release, change both version numbers. Once the package is
