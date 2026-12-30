@@ -7,7 +7,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, In, Repository, SelectQueryBuilder } from 'typeorm';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
-import { userIdColumnType, type UserId } from '../config/user-id-column';
+import { comparableUserId, userIdColumnType, type UserId } from '../config/user-id-column';
 import { TicketAccess } from '../config/ticket-access';
 import { AgentProfile } from '../entities/agent-profile.entity';
 import { Contact } from '../entities/contact.entity';
@@ -18,6 +18,7 @@ import { Ticket } from '../entities/ticket.entity';
 import { TicketFollower } from '../entities/ticket-follower.entity';
 import { SatisfactionRating } from '../entities/satisfaction-rating.entity';
 import { ReplyService } from '../services/reply.service';
+import { setProfileRole } from '../services/role.service';
 import { serializeAttachment } from './serializers';
 import { TicketService } from '../services/ticket.service';
 import { CannedResponseService } from '../services/canned-response.service';
@@ -339,7 +340,9 @@ export class UiDataService {
     scope: { requesterId?: UserId } = {},
   ): Promise<SelectQueryBuilder<Ticket>> {
     if (scope.requesterId != null) {
-      query.andWhere('ticket.requesterId = :requester', { requester: scope.requesterId });
+      query.andWhere('ticket.requesterId = :requester', {
+        requester: comparableUserId(scope.requesterId),
+      });
     }
     if (typeof filters.status === 'string' && filters.status) {
       query.andWhere('status.slug = :status', { status: filters.status });
@@ -913,7 +916,7 @@ export class UiDataService {
       userIdColumnType() === 'int' && /^\d+$/.test(userId) ? Number(userId) : userId;
     const profile = await this.profiles.findOne({ where: { userId: key } });
     if (profile) {
-      await this.profiles.update(profile.id, { roleId: roleId as number });
+      await setProfileRole(this.profiles, { id: profile.id, userId: key }, roleId);
     } else if (roleId != null) {
       await this.profiles.save(this.profiles.create({ userId: key, roleId }));
     }

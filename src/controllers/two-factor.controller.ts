@@ -29,6 +29,8 @@ import {
 } from '../access/two-factor-session';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
 import { missingUserMessage } from '../config/request-user';
+import type { UserId } from '../config/user-id-column';
+import type { TwoFactor } from '../entities/two-factor.entity';
 import { ESCALATED_ROUTE_GROUP, EscalatedStaffGuard } from '../guards/escalated-route.guard';
 import { TwoFactorService } from '../services/two-factor.service';
 import { back, inertia, redirect } from '../ui/inertia';
@@ -36,7 +38,7 @@ import { EscalatedUi, UiValidationException } from '../ui/inertia.interceptor';
 import { isScriptedRequest, wantsPage } from '../ui/request';
 import { routeUrl } from '../ui/routes';
 
-/** Verify attempts per user per minute (Laravel's `escalated-two-factor` limiter). */
+/** Attempts per user per minute, challenge and disable together (Laravel's `escalated-two-factor` limiter). */
 const VERIFY_LIMIT = 5;
 const VERIFY_WINDOW_MS = 60_000;
 
@@ -79,6 +81,7 @@ export class TwoFactorController {
       enabled: !!(await this.twoFactor.confirmedFor(userId)),
       pending: !!(await this.twoFactor.pendingFor(userId)),
       required: await this.twoFactor.required(),
+      disable_requires_code: true,
     };
     return this.screen(req) ? inertia('Escalated/Admin/Settings/TwoFactor', props) : props;
   }
@@ -127,9 +130,16 @@ export class TwoFactorController {
   @HttpCode(200)
   @RequiresAccessFeature('two_factor')
   @TwoFactorRoute('enrolment')
-  async disable(@Req() req: any) {
+  async disable(@Body() body: any, @Req() req: any) {
     this.scripted(req);
-    await this.twoFactor.disable(this.userId(req));
+    const userId = this.userId(req);
+    let counted = false;
+    await this.twoFactor.disableOwn(userId, async (enrolment) => {
+      // Called again for the same enrolment when it changed meanwhile: still one attempt.
+      if (!counted) await this.limit(req, enrolment);
+      counted = true;
+      await this.requireCode(req, userId, body, enrolment, false);
+    });
     if (!this.screen(req)) return { enabled: false };
     return back(routeUrl('escalated.admin.two-factor.index'), {
       success: 'Two-factor authentication disabled.',
@@ -156,43 +166,16 @@ export class TwoFactorController {
   @TwoFactorRoute('challenge')
   async verify(@Body() body: any, @Req() req: any) {
     const userId = this.userId(req);
-    await this.limit(req, userId);
-
     const enrolment = await this.twoFactor.confirmedFor(userId);
     if (!enrolment) return this.leave(req);
+    await this.limit(req, enrolment);
     if (!hasSession(req)) {
       throw new ForbiddenException(
         'Two-factor authentication needs a session: mount a session middleware on the host (req.session), or install express-session and set a key (session.secret, ESCALATED_SESSION_SECRET or twoFactor.secret) so Escalated mounts its own.',
       );
     }
 
-    const code = typeof body?.code === 'string' ? body.code : '';
-    const recovery = typeof body?.recovery_code === 'string' ? body.recovery_code : '';
-    if (!code.trim() && !recovery.trim()) {
-      throw new UiValidationException({ code: 'The code field is required.' });
-    }
-    if (code.length > 16 || recovery.length > 64) {
-      throw new UiValidationException(
-        recovery
-          ? { recovery_code: 'That recovery code is not valid.' }
-          : { code: 'That code is not valid.' },
-      );
-    }
-
-    const usingRecovery = recovery.trim() !== '';
-    const passed = usingRecovery
-      ? await this.twoFactor.useRecoveryCode(enrolment, recovery)
-      : await this.twoFactor.verifyAndConsume(enrolment, code);
-    if (!passed) {
-      this.logger.log(
-        `Two-factor challenge failed for user ${userId} from ${req?.ip ?? 'unknown'}`,
-      );
-      throw new UiValidationException(
-        usingRecovery
-          ? { recovery_code: 'That recovery code is not valid.' }
-          : { code: 'That code is not valid.' },
-      );
-    }
+    await this.requireCode(req, userId, body, enrolment);
 
     const intended = takeIntendedUrl(req);
     await regenerateSession(req);
@@ -219,6 +202,52 @@ export class TwoFactorController {
     }
   }
 
+  /**
+   * Refuses the request with a field error unless its `code` or `recovery_code` is
+   * valid. Uses it up, except when the enrolment itself is removed next.
+   */
+  private async requireCode(
+    req: any,
+    userId: UserId,
+    body: any,
+    enrolment: TwoFactor,
+    consume = true,
+  ): Promise<void> {
+    const code = typeof body?.code === 'string' ? body.code : '';
+    const recovery = typeof body?.recovery_code === 'string' ? body.recovery_code : '';
+    if (!code.trim() && !recovery.trim()) {
+      throw new UiValidationException({ code: 'The code field is required.' });
+    }
+    if (code.length > 16 || recovery.length > 64) {
+      throw new UiValidationException(
+        recovery
+          ? { recovery_code: 'That recovery code is not valid.' }
+          : { code: 'That code is not valid.' },
+      );
+    }
+
+    const usingRecovery = recovery.trim() !== '';
+    let passed: boolean;
+    if (consume) {
+      passed = usingRecovery
+        ? await this.twoFactor.useRecoveryCode(enrolment, recovery)
+        : await this.twoFactor.verifyAndConsume(enrolment, code);
+    } else {
+      passed = usingRecovery
+        ? this.twoFactor.recoveryCodesWithout(enrolment, recovery) !== null
+        : this.twoFactor.acceptedStep(enrolment, code) !== null;
+    }
+    if (!passed) {
+      // Not the enrolment's user ID: better-sqlite3 rounds a large one.
+      this.logger.log(`Two-factor code refused for user ${userId} from ${req?.ip ?? 'unknown'}`);
+      throw new UiValidationException(
+        usingRecovery
+          ? { recovery_code: 'That recovery code is not valid.' }
+          : { code: 'That code is not valid.' },
+      );
+    }
+  }
+
   /** On to the page the user asked for, else their home screen. */
   private leave(req: any, intended?: string | null) {
     const target =
@@ -230,9 +259,13 @@ export class TwoFactorController {
     return this.screen(req) ? redirect(target) : { redirect: target };
   }
 
-  private async limit(req: any, userId: unknown): Promise<void> {
+  /**
+   * Counts an attempt, before any code is checked. By the enrolment: the database may
+   * find one user by several spellings of their ID.
+   */
+  private async limit(req: any, enrolment: TwoFactor): Promise<void> {
     const { isBlocked, timeToBlockExpire } = await this.throttle.increment(
-      `escalated:two-factor:${String(userId ?? req?.ip ?? 'unknown')}`,
+      `escalated:two-factor:${enrolment.id}`,
       VERIFY_WINDOW_MS,
       VERIFY_LIMIT,
       VERIFY_WINDOW_MS,

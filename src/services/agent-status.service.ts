@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import type { UserId } from '../config/user-id-column';
+import { comparableUserId, type UserId } from '../config/user-id-column';
 import { AgentProfile } from '../entities/agent-profile.entity';
 
 export const AGENT_STATUSES = ['online', 'away', 'offline'] as const;
@@ -26,7 +26,7 @@ export class AgentStatusService {
 
   async get(agent: UserId): Promise<AgentStatusValue> {
     const profile = await this.profiles.findOne({
-      where: { userId: agent },
+      where: { userId: comparableUserId(agent) },
       select: { id: true, chatStatus: true },
     });
     return isAgentStatus(profile?.chatStatus)
@@ -34,7 +34,8 @@ export class AgentStatusService {
       : 'offline';
   }
 
-  async set(agent: UserId, status: AgentStatusValue): Promise<void> {
+  async set(user: UserId, status: AgentStatusValue): Promise<void> {
+    const agent = comparableUserId(user);
     const values = { chatStatus: status, isAvailable: status === 'online' };
     const updated = await this.profiles.update({ userId: agent }, values);
     if (updated.affected) return;

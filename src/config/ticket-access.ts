@@ -10,7 +10,7 @@ import { canonicalControllerPath } from '../ui/embed';
 import { DataSource, QueryBuilder, ObjectLiteral, EntityMetadata } from 'typeorm';
 import { Observable } from 'rxjs';
 import type { EscalatedModuleOptions } from './escalated.config';
-import type { UserId } from './user-id-column';
+import { comparableUserId, type UserId } from './user-id-column';
 import { Ticket } from '../entities/ticket.entity';
 import { embedOrigin } from './widget-embed';
 import { missingUserMessage } from './request-user';
@@ -248,7 +248,7 @@ export class TicketAccess {
       const departmentColumn = relation.inverseJoinColumns[0].databaseName;
       const profileColumn = relation.joinColumns[0].databaseName;
       const quote = (value: string) => query.escape(value);
-      query.setParameter('__accessUser', actor.id);
+      query.setParameter('__accessUser', comparableUserId(actor.id));
       predicates.push(
         `${column('departmentId')} IN (SELECT ad.${quote(departmentColumn)} FROM ${this.table(query, junction)} ad JOIN ${this.table(query, profile)} ap ON ap.${quote(profile.primaryColumns[0].databaseName)} = ad.${quote(profileColumn)} WHERE ap.${quote(profile.findColumnWithPropertyName('userId')!.databaseName)} = :__accessUser)`,
       );

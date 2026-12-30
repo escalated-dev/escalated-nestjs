@@ -1,11 +1,38 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
+import { Repository, In, IsNull } from 'typeorm';
 import { Role } from '../entities/role.entity';
 import { Permission } from '../entities/permission.entity';
 import { AgentProfile } from '../entities/agent-profile.entity';
 import { seedRolesAndPermissions } from '../access/permission-seed';
-import type { UserId } from '../config/user-id-column';
+import { comparableUserId, type UserId } from '../config/user-id-column';
+
+/**
+ * Sets the role of a profile, only while it is still this user's: it may be given to
+ * another one now. MySQL can also report 0 rows when the role was the same already, so
+ * both are then read as stored now: from the primary and past the query cache.
+ */
+export async function setProfileRole(
+  profiles: Repository<AgentProfile>,
+  owned: { id: number; userId: UserId },
+  roleId: number | null,
+): Promise<void> {
+  const { affected } = await profiles.update(owned, { roleId: roleId as number });
+  if (affected !== 0) return;
+  const runner = profiles.manager.connection.createQueryRunner('master');
+  try {
+    const where = { ...owned, roleId: roleId ?? IsNull() };
+    if (await runner.manager.findOne(AgentProfile, { where, cache: false })) return;
+  } finally {
+    await runner.release();
+  }
+  throw new ConflictException('The agent profile has just been changed. Please try again.');
+}
 
 @Injectable()
 export class RoleService {
@@ -100,13 +127,14 @@ export class RoleService {
    * admin before switching roles & permissions on, as Laravel's
    * `escalated:roles:assign`.
    */
-  async assignRole(userId: UserId, roleSlug: string): Promise<Role> {
+  async assignRole(user: UserId, roleSlug: string): Promise<Role> {
+    const userId = comparableUserId(user);
     const role = await this.roleRepo.findOne({ where: { slug: roleSlug } });
     if (!role) throw new NotFoundException(`Role ${roleSlug} not found`);
     const profiles = this.roleRepo.manager.getRepository(AgentProfile);
     const profile = await profiles.findOne({ where: { userId } });
     if (profile) {
-      await profiles.update(profile.id, { roleId: role.id });
+      await setProfileRole(profiles, { id: profile.id, userId }, role.id);
     } else {
       await profiles.save(profiles.create({ userId, roleId: role.id }));
     }

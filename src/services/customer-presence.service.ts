@@ -2,7 +2,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, LessThanOrEqual, Repository } from 'typeorm';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
-import type { UserId } from '../config/user-id-column';
+import { comparableUserId, type UserId } from '../config/user-id-column';
 import { AgentProfile } from '../entities/agent-profile.entity';
 import { CustomerPresence } from '../entities/customer-presence.entity';
 
@@ -49,7 +49,7 @@ export class CustomerPresenceService {
   /** A signed-in customer-portal user. Staff browsing the portal are not customers. */
   async seeUser(userId: UserId): Promise<void> {
     if (userId == null || String(userId) === '' || String(userId) === '0') return;
-    if (await this.profiles.exists({ where: { userId } })) return;
+    if (await this.profiles.exists({ where: { userId: comparableUserId(userId) } })) return;
     await this.see(['user', String(userId)]);
   }
 

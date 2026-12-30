@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { FindOptionsWhere, Repository } from 'typeorm';
-import type { UserId } from '../config/user-id-column';
+import { comparableUserId, type UserId } from '../config/user-id-column';
 import { AgentProfile } from '../entities/agent-profile.entity';
 import { Department } from '../entities/department.entity';
 import { Reply } from '../entities/reply.entity';
@@ -274,7 +274,9 @@ export class PluginDomainService {
   }
 
   async findAgent(id: unknown) {
-    const profile = await this.agentRepo.findOne({ where: { userId: id as any } });
+    const profile = await this.agentRepo.findOne({
+      where: { userId: comparableUserId(id as UserId) },
+    });
     return profile ? this.agentJson(profile) : null;
   }
 }
