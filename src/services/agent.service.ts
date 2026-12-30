@@ -1,4 +1,10 @@
-import { ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { FindOptionsWhere, EntityManager, Repository, In, IsNull } from 'typeorm';
 import { AgentProfile } from '../entities/agent-profile.entity';
@@ -102,6 +108,9 @@ export class AgentService {
   }
 
   async update(id: number, data: Partial<AgentProfile>): Promise<AgentProfile> {
+    if (data.userId === null || data.userId === '') {
+      throw new BadRequestException('An agent profile needs a user');
+    }
     const { owner, roleId, enabled, secret } = await this.legacyTwoFactor(id);
     const { userId: next, ...changes } = withoutTwoFactor(data);
     if (next !== undefined && !isStoredUserId(next, owner)) {

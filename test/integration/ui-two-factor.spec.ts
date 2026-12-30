@@ -696,6 +696,18 @@ describe('two-factor switched on', () => {
       await expect(agents.update(id, change)).rejects.toMatchObject({ status: 409 });
     });
 
+    it('changes nothing when an empty user is sent', async () => {
+      const { user } = await legacy();
+      const before = await profiles.findOneByOrFail({ userId: user });
+      for (const userId of ['', null] as any[]) {
+        const update = w.app
+          .get(AgentService)
+          .update(before.id, { userId, displayName: 'New name' });
+        await expect(update).rejects.toMatchObject({ status: 400 });
+      }
+      expect(await profiles.findOneByOrFail({ id: before.id })).toEqual(before);
+    });
+
     it('keeps old two-factor data when the same user is sent with a leading zero', async () => {
       const { user, secret } = await legacy();
       const { id } = await profiles.findOneByOrFail({ userId: user });
