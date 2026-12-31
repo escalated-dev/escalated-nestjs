@@ -150,6 +150,29 @@ describe('checks on ticket actions', () => {
     }
   });
 
+  it('writes the note of an automation as an internal note', async () => {
+    const target = await ticket();
+    const automations = app.get(AutomationService, { strict: false });
+    const { id } = await automations.create({
+      name: 'Note',
+      active: true,
+      conditions: [],
+      actions: [{ type: 'add_note', value: 'Waiting for two days' }],
+    });
+    await automations.run();
+    await automations.delete(id);
+
+    const notes = await source.getRepository(Reply).findBy({ ticketId: target.id });
+    expect(notes).toMatchObject([
+      {
+        body: 'Waiting for two days',
+        type: 'note',
+        isInternal: true,
+        metadata: { system_note: true, automation_id: id },
+      },
+    ]);
+  });
+
   it("applies a macro only with every action's permission, and changes nothing otherwise", async () => {
     const target = await ticket();
     const run = async (...actions: Array<Record<string, unknown>>) => {

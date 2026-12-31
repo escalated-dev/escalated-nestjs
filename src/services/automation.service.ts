@@ -259,8 +259,10 @@ export class AutomationService {
             await this.replyRepo.save(
               this.replyRepo.create({
                 ticketId: ticket.id,
+                userId: 0,
                 body: String(value),
-                isInternalNote: true,
+                type: 'note',
+                isInternal: true,
                 metadata: { system_note: true, automation_id: automation.id },
               } as Partial<Reply>),
             );
