@@ -31,6 +31,6 @@
 - **MCP server** -- Agents connect their own AI assistant (Claude Code, Claude Desktop, Cursor, VS Code) to work tickets as themselves; off by default (see [docs/mcp.md](mcp.md))
 - **Skill-based Routing** -- Assign tickets based on agent skills and availability
 - **CSAT Ratings** -- Post-resolution satisfaction surveys with token-based submission
-- **2FA (TOTP)** -- Two-factor authentication for agents via `otplib`
+- **2FA (TOTP)** -- Two-factor authentication for agents via `otpauth`
 - **Guest Access** -- Token-based ticket access without authentication
 - **Internationalization** -- Translations sourced from the central [`@escalated-dev/locale`](https://github.com/escalated-dev/escalated-locale) package via `nestjs-i18n`, with a chained overlay loader for plugin-local and host-app overrides (see `src/i18n/overrides/README.md`)
