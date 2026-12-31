@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Automations and workflows no longer assign a ticket to someone who may not have it, as elsewhere: a user who is not staff, an inactive agent profile, or staff who cannot see the ticket. The ticket stays as it was and a warning is logged.
+
 ## [1.2.22] - 2026-12-30
 
 ### Security

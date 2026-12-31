@@ -233,6 +233,12 @@ export class AutomationService {
             await this.ticketRepo.update(ticket.id, { priority: String(value) });
             break;
           case 'assign':
+            if (
+              this.tickets &&
+              !(await this.tickets.canTake(ticket, value as UserId, undefined, undefined, true))
+            ) {
+              throw new Error(`user #${value} cannot be assigned this ticket`);
+            }
             await this.ticketRepo.update(ticket.id, { assigneeId: value as UserId });
             break;
           case 'add_tag': {

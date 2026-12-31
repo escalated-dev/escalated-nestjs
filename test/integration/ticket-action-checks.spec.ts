@@ -4,6 +4,7 @@ import { DataSource, EntityManager } from 'typeorm';
 import {
   AgentProfile,
   ChatSession,
+  EscalationRule,
   KbArticle,
   KbCategory,
   Macro,
@@ -19,10 +20,13 @@ import {
 } from '../../src/entities';
 import { seedRolesAndPermissions } from '../../src/access/permission-seed';
 import { ESCALATED_EVENTS } from '../../src/events/escalated.events';
+import { AutomationService } from '../../src/services/automation.service';
 import { ChatSessionService } from '../../src/services/chat-session.service';
+import { EscalationService } from '../../src/services/escalation.service';
 import { ReplyService } from '../../src/services/reply.service';
 import { TicketService } from '../../src/services/ticket.service';
 import { inTransaction } from '../../src/services/transaction';
+import { WorkflowExecutorService } from '../../src/services/workflow-executor.service';
 import { apiFetch, bootUi, CUSTOMER } from './ui-harness';
 
 jest.setTimeout(120000);
@@ -93,6 +97,57 @@ describe('checks on ticket actions', () => {
     expect((await send(`tickets/${target.id}/assign`, { agent_id: COLLEAGUE })).status).toBe(200);
     expect((await fresh(target.id)).assigneeId).toBe(COLLEAGUE);
     expect((await send(`tickets/${target.id}`, { assigneeId: LIMITED }, 'PUT')).status).toBe(200);
+  });
+
+  it('assigns tickets only to staff in automations, workflows and escalation rules', async () => {
+    const ways: Array<[string, (id: number) => Promise<unknown>]> = [
+      [
+        'automation',
+        async (id) => {
+          const automations = app.get(AutomationService, { strict: false });
+          const { id: rule } = await automations.create({
+            name: 'Assign',
+            active: true,
+            conditions: [],
+            actions: [{ type: 'assign', value: String(id) }],
+          });
+          await automations.run();
+          await automations.delete(rule);
+        },
+      ],
+      [
+        'workflow',
+        (id) =>
+          app
+            .get(WorkflowExecutorService, { strict: false })
+            .execute(target, [{ type: 'assign_agent', value: String(id) }]),
+      ],
+      [
+        'escalation rule',
+        async (id) => {
+          const escalations = app.get(EscalationService, { strict: false });
+          const { id: rule } = await escalations.create({
+            name: 'Assign',
+            isActive: true,
+            triggerType: 'time_based',
+            conditions: [],
+            actions: [{ type: 'assign_to', value: String(id) }],
+          } as Partial<EscalationRule>);
+          await escalations.processEscalations();
+          await escalations.delete(rule);
+        },
+      ],
+    ];
+    let target: Ticket;
+    for (const [way, assign] of ways) {
+      target = await ticket();
+      for (const id of [CUSTOMER, INACTIVE]) {
+        await assign(id);
+        expect([way, (await fresh(target.id)).assigneeId]).toEqual([way, null]);
+      }
+      await assign(COLLEAGUE);
+      expect([way, (await fresh(target.id)).assigneeId]).toEqual([way, COLLEAGUE]);
+    }
   });
 
   it("applies a macro only with every action's permission, and changes nothing otherwise", async () => {
