@@ -6,8 +6,12 @@ import {
   Inject,
   ForbiddenException,
 } from '@nestjs/common';
-import { InjectThrottlerStorage, type ThrottlerStorage } from '@nestjs/throttler';
-import { ESCALATED_OPTIONS, EscalatedModuleOptions } from '../config/escalated.config';
+import type { ThrottlerStorage } from '@nestjs/throttler';
+import {
+  ESCALATED_OPTIONS,
+  ESCALATED_THROTTLER_STORAGE,
+  EscalatedModuleOptions,
+} from '../config/escalated.config';
 import { ApiTokenGuard } from './api-token.guard';
 import { AccessControlService } from '../access/access-control.service';
 
@@ -17,7 +21,7 @@ export class StaffApiGuard implements CanActivate {
     private readonly tokens: ApiTokenGuard,
     private readonly access: AccessControlService,
     @Inject(ESCALATED_OPTIONS) private readonly options: EscalatedModuleOptions,
-    @InjectThrottlerStorage() private readonly storage: ThrottlerStorage,
+    @Inject(ESCALATED_THROTTLER_STORAGE) private readonly storage: ThrottlerStorage,
   ) {}
   async canActivate(ctx: ExecutionContext) {
     const http = ctx.switchToHttp(),

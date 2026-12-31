@@ -11,11 +11,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import {
-  ThrottlerException,
-  InjectThrottlerStorage,
-  type ThrottlerStorage,
-} from '@nestjs/throttler';
+import { ThrottlerException, type ThrottlerStorage } from '@nestjs/throttler';
 import { AccessControlService } from '../access/access-control.service';
 import { RequiresAccessFeature } from '../access/access-feature.guard';
 import { TwoFactorRoute } from '../access/two-factor-gate';
@@ -27,7 +23,11 @@ import {
   takeIntendedUrl,
   twoFactorPassed,
 } from '../access/two-factor-session';
-import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
+import {
+  ESCALATED_OPTIONS,
+  ESCALATED_THROTTLER_STORAGE,
+  type EscalatedModuleOptions,
+} from '../config/escalated.config';
 import { missingUserMessage } from '../config/request-user';
 import type { UserId } from '../config/user-id-column';
 import type { TwoFactor } from '../entities/two-factor.entity';
@@ -66,7 +66,7 @@ export class TwoFactorController {
   constructor(
     private readonly twoFactor: TwoFactorService,
     private readonly access: AccessControlService,
-    @InjectThrottlerStorage() private readonly throttle: ThrottlerStorage,
+    @Inject(ESCALATED_THROTTLER_STORAGE) private readonly throttle: ThrottlerStorage,
     @Optional() @Inject(ESCALATED_OPTIONS) private readonly options: EscalatedModuleOptions = {},
   ) {}
 

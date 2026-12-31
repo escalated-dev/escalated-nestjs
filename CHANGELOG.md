@@ -13,7 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The module no longer registers `ThrottlerModule` for the whole application. Its limit of 100 requests per minute could take the place of the host's own, and both could count in the same store.
 - The `add_note` action of an automation writes its internal note. It failed with a logged warning and wrote nothing.
+
+### Upgrading
+
+- If your application uses `ThrottlerGuard` or injects `ThrottlerStorage` without importing `ThrottlerModule` itself, import it now. It got them from Escalated's.
 
 ## [1.2.22] - 2026-12-30
 

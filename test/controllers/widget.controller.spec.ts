@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler';
+import { ThrottlerStorageService } from '@nestjs/throttler';
 import { BadRequestException } from '@nestjs/common';
 import { WidgetController } from '../../src/controllers/widget/widget.controller';
 import { TicketService } from '../../src/services/ticket.service';
@@ -11,7 +11,7 @@ import { SatisfactionRatingService } from '../../src/services/satisfaction-ratin
 import { ContactService } from '../../src/services/contact.service';
 import { SettingsService } from '../../src/services/settings.service';
 import { DepartmentService } from '../../src/services/department.service';
-import { ESCALATED_OPTIONS } from '../../src/config/escalated.config';
+import { ESCALATED_OPTIONS, ESCALATED_THROTTLER_STORAGE } from '../../src/config/escalated.config';
 import type { EscalatedModuleOptions } from '../../src/config/escalated.config';
 import { ESCALATED_EVENTS } from '../../src/events/escalated.events';
 import { GuestTicketsService } from '../../src/services/guest-tickets.service';
@@ -91,7 +91,7 @@ async function buildModule(
       },
       { provide: ESCALATED_OPTIONS, useValue: options },
       { provide: EventEmitter2, useValue: eventEmitter },
-      { provide: ThrottlerStorage, useClass: ThrottlerStorageService },
+      { provide: ESCALATED_THROTTLER_STORAGE, useClass: ThrottlerStorageService },
       {
         // Proof of the email is covered by test/integration/verified-guest-access.spec.ts.
         provide: GuestTicketsService,

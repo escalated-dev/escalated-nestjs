@@ -1,11 +1,11 @@
 import { CanActivate, ExecutionContext, Inject, Injectable, SetMetadata } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { ThrottlerException, type ThrottlerStorage } from '@nestjs/throttler';
 import {
-  InjectThrottlerStorage,
-  ThrottlerException,
-  type ThrottlerStorage,
-} from '@nestjs/throttler';
-import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
+  ESCALATED_OPTIONS,
+  ESCALATED_THROTTLER_STORAGE,
+  type EscalatedModuleOptions,
+} from '../config/escalated.config';
 
 export type GuestThrottleScope = 'ticket' | 'reply' | 'chat' | 'verification';
 
@@ -37,7 +37,7 @@ const DEFAULT_LIMITS: Record<GuestThrottleScope, number> = {
 @Injectable()
 export class GuestThrottleGuard implements CanActivate {
   constructor(
-    @InjectThrottlerStorage() private readonly storage: ThrottlerStorage,
+    @Inject(ESCALATED_THROTTLER_STORAGE) private readonly storage: ThrottlerStorage,
     private readonly reflector: Reflector,
     @Inject(ESCALATED_OPTIONS) private readonly options: EscalatedModuleOptions,
   ) {}
