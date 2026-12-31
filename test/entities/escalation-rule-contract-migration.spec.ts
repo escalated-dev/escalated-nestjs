@@ -1,4 +1,4 @@
-import { DataSource, DataSourceOptions, Table } from 'typeorm';
+import { DataSource, DataSourceOptions, Table, TableColumn } from 'typeorm';
 import * as entities from '../../src/entities';
 import { EscalationRuleContract1792713600000 } from '../../src/migrations/1792713600000-EscalationRuleContract';
 
@@ -78,4 +78,33 @@ describe.each(databases)('escalation rule contract migration on %s', (_name, opt
       await source.destroy();
     }
   });
+});
+
+it('rolls back where the driver reads a nullable column with the text NULL as its default', async () => {
+  // What TypeORM's `mysql` driver reads from MariaDB for a nullable column.
+  const policy = new TableColumn({
+    name: 'slaPolicyId',
+    type: 'int',
+    isNullable: true,
+    default: "'NULL'",
+  });
+  const table = new Table({ name: 'rules', columns: [policy] });
+  const names = (tablePath: string) => ({
+    tablePath,
+    findColumnWithPropertyName: (name: string) => ({ databaseName: name }),
+  });
+  const runner = {
+    connection: { getMetadata: names, driver: { escape: (name: string) => name } },
+    getTable: jest.fn().mockResolvedValue(table),
+    dropTable: jest.fn(),
+    dropColumn: jest.fn(),
+    query: jest.fn(),
+    changeColumn: jest.fn(),
+  };
+
+  await new EscalationRuleContract1792713600000().down(runner as any);
+
+  const [, , required] = runner.changeColumn.mock.calls[0];
+  expect(required).toMatchObject({ name: 'slaPolicyId', isNullable: false });
+  expect(required.default).toBeUndefined();
 });

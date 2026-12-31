@@ -8,8 +8,7 @@
 - TypeORM 0.3.x (the published peer range)
 - PostgreSQL, MySQL or SQLite (`better-sqlite3`), the databases the tests run on.
   MariaDB is handled like MySQL but is not part of the test runs. Prefer
-  `type: 'mariadb'` for it: with `'mysql'`, rolling back the
-  `EscalationRuleContract` migration fails there. Other TypeORM databases, such
+  `type: 'mariadb'` for it. Other TypeORM databases, such
   as SQL Server and Oracle, are not supported
 
 The manifest's broader Node 20 and Nest 10 compatibility declarations are under
@@ -79,17 +78,17 @@ export class AppModule {}
 
 ### 2. Configuration options
 
-| Option                | Type       | Default       | Description                             |
-| --------------------- | ---------- | ------------- | --------------------------------------- |
-| `routePrefix`         | `string`   | `'escalated'` | URL prefix for all routes               |
-| `connection`          | `string`   | --            | Named TypeORM DataSource for Escalated's tables (default DataSource when unset) |
-| `enableWebsockets`    | `boolean`  | `false`       | Enable Socket.IO real-time broadcasting |
-| `enableKnowledgeBase` | `boolean`  | `true`        | Enable KB articles and categories       |
-| `enableCsat`          | `boolean`  | `true`        | Enable satisfaction surveys             |
-| `enable2fa`           | `boolean`  | `false`       | Deprecated and unused; two-factor is `access.twoFactor` |
-| `appName`             | `string`   | `'Escalated'` | Branding name for emails                |
-| `appUrl`              | `string`   | --            | Base URL for links                      |
-| `debug`               | `boolean`  | `false`       | A 500 on an Inertia visit to a screen reaches your filters and Nest's handling instead of the generic Error page (see [docs/ui.md](ui.md#errors)). Development only |
+| Option                | Type      | Default       | Description                                                                                                                                                         |
+| --------------------- | --------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `routePrefix`         | `string`  | `'escalated'` | URL prefix for all routes                                                                                                                                           |
+| `connection`          | `string`  | --            | Named TypeORM DataSource for Escalated's tables (default DataSource when unset)                                                                                     |
+| `enableWebsockets`    | `boolean` | `false`       | Enable Socket.IO real-time broadcasting                                                                                                                             |
+| `enableKnowledgeBase` | `boolean` | `true`        | Enable KB articles and categories                                                                                                                                   |
+| `enableCsat`          | `boolean` | `true`        | Enable satisfaction surveys                                                                                                                                         |
+| `enable2fa`           | `boolean` | `false`       | Deprecated and unused; two-factor is `access.twoFactor`                                                                                                             |
+| `appName`             | `string`  | `'Escalated'` | Branding name for emails                                                                                                                                            |
+| `appUrl`              | `string`  | --            | Base URL for links                                                                                                                                                  |
+| `debug`               | `boolean` | `false`       | A 500 on an Inertia visit to a screen reaches your filters and Nest's handling instead of the generic Error page (see [docs/ui.md](ui.md#errors)). Development only |
 
 ### Database connection
 
@@ -99,11 +98,10 @@ schema shared with a legacy system, a separate reporting store, or simply out
 of your primary database:
 
 ```ts
-TypeOrmModule.forRoot({ name: 'support', /* ... */ }),
-
-EscalatedModule.forRoot({
-  connection: 'support',
-});
+(TypeOrmModule.forRoot({ name: 'support' /* ... */ }),
+  EscalatedModule.forRoot({
+    connection: 'support',
+  }));
 ```
 
 The name is whatever you passed to `TypeOrmModule.forRoot({ name })`.
@@ -119,38 +117,38 @@ you consume it.
 Escalated stores host user ids as plain unconstrained columns precisely so the
 two can live on different connections — there is no foreign key that would have
 to span them.
-| `maxFileSize`         | `number`   | `10485760`    | Max upload size in bytes                |
-| `webhookMaxRetries`   | `number`   | `3`           | Webhook retry attempts                  |
-| `access`              | `object`   | all off       | Install-level access switches: `rolesPermissions`, `twoFactor`, `sso` (env `ESCALATED_ROLES_PERMISSIONS`, `ESCALATED_TWO_FACTOR`, `ESCALATED_SSO`) (see [docs/access-control.md](access-control.md)) |
-| `guestAccess`         | `object`   | --            | Verified guest access: `secret`, `ttlMinutes`, code budgets, `legacyTokens`, `sendCode` (see [docs/guest-access.md](guest-access.md)) |
-| `slaWarningMinutes`   | `number`   | `30`          | Minutes before an SLA deadline that `sla.warning` fires (`0` = off) |
-| `widgetOrigins`       | `string[]` | `[]`          | Sites that may embed the widget (see [Embedding the widget](embedding-the-widget.md)) |
-| `adminGuard`          | `class`    | --            | Guard for `/escalated/admin/*`. Unset refuses every admin route (see Route guards) |
-| `agentGuard`          | `class`    | --            | Guard for `/escalated/agent/*`. Unset refuses every agent route |
-| `customerGuard`       | `class`    | --            | Guard for `/escalated/customer/tickets/*`. Unset refuses every customer ticket route |
-| `customerRouteGuards` | `class[]`  | `[]`          | Extra guards after `customerGuard` on the customer ticket routes and the customer knowledge base (see [Staff-only installs](#staff-only-installs)) |
-| `widget.enabled`      | `boolean`  | `true`        | Register the widget routes (`/escalated/widget/*`). Env `ESCALATED_WIDGET_ENABLED` |
-| `guest.routesEnabled` | `boolean`  | `true`        | Register the guest portal routes (`/escalated/guest/*`). Env `ESCALATED_GUEST_ROUTES` |
-| `userResolver`        | `function` | --            | Extract user from request               |
-| `userEntity`          | `class \| string` | --      | Your user entity (or table); SSO finds users in it by email when `sso.findUserByEmail` is unset |
-| `session`             | `object \| false` | --      | Escalated's own session for its routes when the host mounts none (two-factor and SSO; needs `express-session`) |
-| `mail`                | `object`   | --            | Outbound email config (see below)       |
-| `inbound`             | `object`   | --            | Inbound email config (see below)        |
-| `notifications`       | `object`   | all off       | Ticket notification email to agents and requesters (see below) |
-| `guestPolicy`         | `object`   | unassigned    | Guest identity policy (see below)       |
-| `ticketActions`       | `object`   | `{actions:[]}`| Custom agent ticket actions (see below) |
-| `ticketSubjects`      | `object`   | `{types:[]}`  | Host entities a ticket is about (see below) |
+| `maxFileSize` | `number` | `10485760` | Max upload size in bytes |
+| `webhookMaxRetries` | `number` | `3` | Webhook retry attempts |
+| `access` | `object` | all off | Install-level access switches: `rolesPermissions`, `twoFactor`, `sso` (env `ESCALATED_ROLES_PERMISSIONS`, `ESCALATED_TWO_FACTOR`, `ESCALATED_SSO`) (see [docs/access-control.md](access-control.md)) |
+| `guestAccess` | `object` | -- | Verified guest access: `secret`, `ttlMinutes`, code budgets, `legacyTokens`, `sendCode` (see [docs/guest-access.md](guest-access.md)) |
+| `slaWarningMinutes` | `number` | `30` | Minutes before an SLA deadline that `sla.warning` fires (`0` = off) |
+| `widgetOrigins` | `string[]` | `[]` | Sites that may embed the widget (see [Embedding the widget](embedding-the-widget.md)) |
+| `adminGuard` | `class` | -- | Guard for `/escalated/admin/*`. Unset refuses every admin route (see Route guards) |
+| `agentGuard` | `class` | -- | Guard for `/escalated/agent/*`. Unset refuses every agent route |
+| `customerGuard` | `class` | -- | Guard for `/escalated/customer/tickets/*`. Unset refuses every customer ticket route |
+| `customerRouteGuards` | `class[]` | `[]` | Extra guards after `customerGuard` on the customer ticket routes and the customer knowledge base (see [Staff-only installs](#staff-only-installs)) |
+| `widget.enabled` | `boolean` | `true` | Register the widget routes (`/escalated/widget/*`). Env `ESCALATED_WIDGET_ENABLED` |
+| `guest.routesEnabled` | `boolean` | `true` | Register the guest portal routes (`/escalated/guest/*`). Env `ESCALATED_GUEST_ROUTES` |
+| `userResolver` | `function` | -- | Extract user from request |
+| `userEntity` | `class \| string` | -- | Your user entity (or table); SSO finds users in it by email when `sso.findUserByEmail` is unset |
+| `session` | `object \| false` | -- | Escalated's own session for its routes when the host mounts none (two-factor and SSO; needs `express-session`) |
+| `mail` | `object` | -- | Outbound email config (see below) |
+| `inbound` | `object` | -- | Inbound email config (see below) |
+| `notifications` | `object` | all off | Ticket notification email to agents and requesters (see below) |
+| `guestPolicy` | `object` | unassigned | Guest identity policy (see below) |
+| `ticketActions` | `object` | `{actions:[]}`| Custom agent ticket actions (see below) |
+| `ticketSubjects` | `object` | `{types:[]}` | Host entities a ticket is about (see below) |
 
 #### Route guards (`adminGuard`, `agentGuard`, `customerGuard`)
 
 Escalated owns no users or sessions, so your app decides who is an admin, an agent or a customer. Give each route group a guard:
 
-| Option                                   | Routes it protects              |
-| ---------------------------------------- | ------------------------------- |
-| `adminGuard`                             | `/escalated/admin/*`            |
-| `agentGuard`                             | `/escalated/agent/*`            |
-| `customerGuard`                          | `/escalated/customer/tickets/*` |
-| either `agentGuard` or `customerGuard`   | `/escalated/attachments/*`      |
+| Option                                 | Routes it protects              |
+| -------------------------------------- | ------------------------------- |
+| `adminGuard`                           | `/escalated/admin/*`            |
+| `agentGuard`                           | `/escalated/agent/*`            |
+| `customerGuard`                        | `/escalated/customer/tickets/*` |
+| either `agentGuard` or `customerGuard` | `/escalated/attachments/*`      |
 
 **Route groups fail closed.** When a group's guard is not configured, every request to that group is refused with `403` and a warning is logged once. The routes are never open by default.
 
@@ -166,9 +164,16 @@ Controllers read the acting user from `req.user.id`, so authenticate the request
     "healthy": true,
     "last_run_at": "2026-11-24T12:00:00.000Z",
     "message": "The recurring jobs are running.",
-    "commands": [{ "command": "EscalatedSchedulerService.checkSlaBreaches()", "interval": "every minute" }]
+    "commands": [
+      { "command": "EscalatedSchedulerService.checkSlaBreaches()", "interval": "every minute" }
+    ]
   },
-  "setup": [{ "check": "customerGuard", "message": "customerGuard is not configured, so every /escalated/customer/tickets/* route answers 403. ..." }]
+  "setup": [
+    {
+      "check": "customerGuard",
+      "message": "customerGuard is not configured, so every /escalated/customer/tickets/* route answers 403. ..."
+    }
+  ]
 }
 ```
 
@@ -287,10 +292,10 @@ patched versions on its own.
 ```typescript
 EscalatedModule.forRoot({
   inbound: {
-    replyDomain: 'reply.example.com',   // domain in our Message-ID + Reply-To
-    replySecret: '32-byte-hex-secret',  // HMAC key for signed reply-to
-    webhookSecret: 'shared-secret',     // X-Escalated-Inbound-Secret header value
-    provider: 'postmark',               // parser adapter
+    replyDomain: 'reply.example.com', // domain in our Message-ID + Reply-To
+    replySecret: '32-byte-hex-secret', // HMAC key for signed reply-to
+    webhookSecret: 'shared-secret', // X-Escalated-Inbound-Secret header value
+    provider: 'postmark', // parser adapter
   },
 });
 ```
@@ -334,10 +339,10 @@ The inbound email record keeps the webhook payload as an audit copy. File conten
 
 A ticket's contact (a guest known by email) has always been sent a confirmation when their ticket is created and a copy of each agent reply. That does not change. Two switches add the rest of the ticket mail, mirroring escalated-laravel. Both are off by default, so an existing install sends nothing new until an admin or the host turns them on.
 
-| Switch | Admin setting (wins) | Option | Env | Sends |
-| --- | --- | --- | --- | --- |
-| Agents | `notify_agents_by_email` | `notifications.agentsByEmail` | `ESCALATED_NOTIFY_AGENTS_BY_EMAIL` | New ticket: its assignee, when created assigned. Public reply: the assignee and the followers. Assigned: the new assignee. Status changed: the followers. |
-| Requesters | `notify_requesters_by_email` | `notifications.requestersByEmail` | `ESCALATED_NOTIFY_REQUESTERS_BY_EMAIL` | Status changed (resolved included): the requester. A requester who is a host user rather than a contact: their new ticket and agents' public replies. |
+| Switch     | Admin setting (wins)         | Option                            | Env                                    | Sends                                                                                                                                                     |
+| ---------- | ---------------------------- | --------------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Agents     | `notify_agents_by_email`     | `notifications.agentsByEmail`     | `ESCALATED_NOTIFY_AGENTS_BY_EMAIL`     | New ticket: its assignee, when created assigned. Public reply: the assignee and the followers. Assigned: the new assignee. Status changed: the followers. |
+| Requesters | `notify_requesters_by_email` | `notifications.requestersByEmail` | `ESCALATED_NOTIFY_REQUESTERS_BY_EMAIL` | Status changed (resolved included): the requester. A requester who is a host user rather than a contact: their new ticket and agents' public replies.     |
 
 Admins change both on the Email settings page (`/escalated/admin/settings/email`, fields `notify_agents_by_email` and `notify_requesters_by_email`); a stored setting wins over the option, and the option over the environment.
 
@@ -380,6 +385,7 @@ Controls the identity assigned to a ticket submitted via the public form or inbo
 ```
 
 Admins can override at runtime via `PUT /escalated/admin/settings`:
+
 ```json
 { "key": "guest_policy", "type": "json", "value": { "mode": "guest_user", "guestUserId": 99 } }
 ```
@@ -439,7 +445,11 @@ EscalatedModule.forRoot({
   adminGuard: AdminGuard, // Escalated's admin gate stays on the embedded admin
   ui: {
     enabled: true,
-    embed: embedAdmin({ prefix: 'admin/support', guards: [BackOfficeGuard], layout: 'Layouts/AdminLayout' }),
+    embed: embedAdmin({
+      prefix: 'admin/support',
+      guards: [BackOfficeGuard],
+      layout: 'Layouts/AdminLayout',
+    }),
   },
 });
 ```

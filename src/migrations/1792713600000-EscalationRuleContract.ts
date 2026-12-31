@@ -79,6 +79,9 @@ export class EscalationRuleContract1792713600000 implements MigrationInterface {
     if (!table || !existing || existing.isNullable === nullable) return;
     const changed = existing.clone();
     changed.isNullable = nullable;
+    // It never had a default. MariaDB, read as `mysql`, reports the text 'NULL' for a
+    // nullable column, which cannot be the default of a required one.
+    changed.default = undefined;
     await runner.changeColumn(table, existing, changed);
   }
 
