@@ -39,6 +39,10 @@ describe('SkillService', () => {
             create: jest.fn((data) => ({ ...data, id: 2 })),
             save: jest.fn(async (entity) => ({ ...baseSkill, ...entity, id: 2 })),
             remove: jest.fn().mockResolvedValue(undefined),
+            manager: {
+              connection: { options: {} },
+              transaction: (work: any) => work({ withRepository: (repo: any) => repo }),
+            },
           },
         },
         {
