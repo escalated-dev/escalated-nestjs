@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A workflow that moves a ticket to another department unassigns an agent who may not have the ticket there, as every other move does.
 - The `add_note` action of a workflow fills its `{{field}}` placeholders, as documented. It wrote them as they are.
 - The SAML and JWT sign-in routes answer 403 to a response or token that is not text. They answered 500.
 - Ticket and knowledge base lists and searches ignore a page, search or category in the address that is not usable. They answered 500.
