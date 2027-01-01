@@ -56,13 +56,20 @@ export class WorkflowExecutorService {
     @Optional() private readonly tickets?: TicketService,
   ) {}
 
-  async execute(ticket: Ticket, actions: WorkflowAction[]): Promise<void> {
+  /**
+   * Runs the actions in order and returns those that were carried out: one whose agent,
+   * tag, status or other value cannot be used is skipped.
+   */
+  async execute(ticket: Ticket, actions: WorkflowAction[]): Promise<WorkflowAction[]> {
+    const executed: WorkflowAction[] = [];
     for (const action of actions) {
-      await this.dispatch(ticket, action);
+      if ((await this.dispatch(ticket, action)) !== false) executed.push(action);
     }
+    return executed;
   }
 
-  private async dispatch(ticket: Ticket, action: WorkflowAction): Promise<void> {
+  /** Resolves to false for a skipped action. */
+  private async dispatch(ticket: Ticket, action: WorkflowAction): Promise<void | false> {
     switch (action.type) {
       case 'change_priority':
         return this.changePriority(ticket, action.value ?? 'medium');
@@ -98,9 +105,9 @@ export class WorkflowExecutorService {
     );
   }
 
-  private async setDepartment(ticket: Ticket, value: string): Promise<void> {
+  private async setDepartment(ticket: Ticket, value: string): Promise<void | false> {
     const departmentId = Number(value);
-    if (!Number.isFinite(departmentId)) return;
+    if (!Number.isFinite(departmentId)) return false;
     const previous = ticket.departmentId ?? null;
     await this.ticketRepo.update(ticket.id, { departmentId });
     if (previous === departmentId) return;
@@ -111,11 +118,11 @@ export class WorkflowExecutorService {
     );
   }
 
-  private async addTag(ticket: Ticket, value: string): Promise<void> {
+  private async addTag(ticket: Ticket, value: string): Promise<void | false> {
     const tag = await this.resolveTag(value);
     if (!tag) {
       this.logger.debug(`add_tag: tag "${value}" not found`);
-      return;
+      return false;
     }
     const fresh =
       (await this.ticketRepo.findOne({
@@ -134,9 +141,9 @@ export class WorkflowExecutorService {
     }
   }
 
-  private async removeTag(ticket: Ticket, value: string): Promise<void> {
+  private async removeTag(ticket: Ticket, value: string): Promise<void | false> {
     const tag = await this.resolveTag(value);
-    if (!tag) return;
+    if (!tag) return false;
     const fresh =
       (await this.ticketRepo.findOne({
         where: { id: ticket.id },
@@ -169,11 +176,11 @@ export class WorkflowExecutorService {
     return null;
   }
 
-  private async changeStatus(ticket: Ticket, value: string): Promise<void> {
+  private async changeStatus(ticket: Ticket, value: string): Promise<void | false> {
     const status = await findStatusBySlugOrId(this.statusRepo, value);
     if (!status) {
       this.logger.debug(`change_status: status "${value}" not found`);
-      return;
+      return false;
     }
     const previousStatusId = ticket.statusId;
     if (previousStatusId === status.id) return;
@@ -207,15 +214,15 @@ export class WorkflowExecutorService {
     if (lifecycle) this.eventEmitter.emit(lifecycle[0], lifecycle[1]);
   }
 
-  private async assignAgent(ticket: Ticket, value: string): Promise<void> {
+  private async assignAgent(ticket: Ticket, value: string): Promise<void | false> {
     const assigneeId: UserId = value.trim();
-    if (!assigneeId || assigneeId === '0') return;
+    if (!assigneeId || assigneeId === '0') return false;
     const before = this.tickets ? await this.tickets.assignChecked(ticket.id, assigneeId) : ticket;
     if (!before) {
       this.logger.warn(
         `assign_agent: user #${assigneeId} cannot be assigned ticket #${ticket.id}, skipping`,
       );
-      return;
+      return false;
     }
     const previousAssigneeId = before.assigneeId ?? null;
     if (!this.tickets) await this.ticketRepo.update(ticket.id, { assigneeId });
@@ -231,8 +238,8 @@ export class WorkflowExecutorService {
     );
   }
 
-  private async addNote(ticket: Ticket, body: string): Promise<void> {
-    if (!body) return;
+  private async addNote(ticket: Ticket, body: string): Promise<void | false> {
+    if (!body) return false;
     await this.replyRepo.save({
       ticketId: ticket.id,
       userId: 0,
@@ -248,8 +255,8 @@ export class WorkflowExecutorService {
    * WorkflowEngineService.interpolateVariables. Unknown variables stay as
    * literal `{{...}}` so the reader can see the gap.
    */
-  private async insertCannedReply(ticket: Ticket, template: string): Promise<void> {
-    if (!template) return;
+  private async insertCannedReply(ticket: Ticket, template: string): Promise<void | false> {
+    if (!template) return false;
     const ticketMap: Record<string, string> = {};
     const raw = ticket as unknown as Record<string, unknown>;
     for (const key of Object.keys(raw)) {
@@ -275,11 +282,11 @@ export class WorkflowExecutorService {
    * so uuid/string-keyed hosts work alongside integer-keyed ones. Skips
    * silently on an empty / "0" value.
    */
-  private async addFollower(ticket: Ticket, value: string): Promise<void> {
+  private async addFollower(ticket: Ticket, value: string): Promise<void | false> {
     const userId: UserId = (value ?? '').trim();
     if (!userId || userId === '0') {
       this.logger.warn(`add_follower: invalid user id "${value}" — skipping`);
-      return;
+      return false;
     }
 
     const existing = await this.followerRepo.findOne({

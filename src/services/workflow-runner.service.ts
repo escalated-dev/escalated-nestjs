@@ -56,8 +56,18 @@ export class WorkflowRunnerService {
 
       if (matched) {
         try {
-          await this.executor.execute(current, wf.actions as unknown as WorkflowAction[]);
-          await this.logRepo.update({ id: (log as WorkflowLog).id }, { completedAt: new Date() });
+          const executed = await this.executor.execute(
+            current,
+            wf.actions as unknown as WorkflowAction[],
+          );
+          await this.logRepo.update(
+            { id: (log as WorkflowLog).id },
+            {
+              // Without the actions that were skipped.
+              actionsExecutedRaw: executed as unknown as Array<Record<string, any>>,
+              completedAt: new Date(),
+            },
+          );
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           this.logger.error(
