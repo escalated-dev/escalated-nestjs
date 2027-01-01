@@ -21,6 +21,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { embedOrigin } from '../../services/widget-origins.service';
 import { sanitizeWidgetMetadata } from '../../services/widget-metadata';
+import { numberField } from '../../config/request-fields';
 import { widgetDepartmentId, widgetValidationError } from './widget-input';
 import { GuestTicketsService } from '../../services/guest-tickets.service';
 import { GuestThrottle, GuestThrottleGuard } from '../../guards/guest-throttle.guard';
@@ -180,7 +181,7 @@ export class WidgetChatController {
     if (session.status !== 'ended') {
       throw widgetValidationError('rating', 'Chat must be ended before rating.');
     }
-    const rating = Number(body?.rating);
+    const rating = numberField(body?.rating);
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
       throw widgetValidationError('rating', 'The rating must be a whole number from 1 to 5.');
     }

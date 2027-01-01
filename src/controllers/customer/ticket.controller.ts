@@ -22,6 +22,7 @@ import type { Reply } from '../../entities/reply.entity';
 import { CreateTicketDto } from '../../dto/create-ticket.dto';
 import { CreateReplyDto } from '../../dto/create-reply.dto';
 import { EscalatedCustomerGuard } from '../../guards/escalated-route.guard';
+import { numberField, optionalText } from '../../config/request-fields';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../../config/escalated.config';
 import { back, inertia } from '../../ui/inertia';
 import { EscalatedUi } from '../../ui/inertia.interceptor';
@@ -169,7 +170,7 @@ export class CustomerTicketController {
   @Post(':id/rate')
   async rate(
     @Param('id') idOrReference: string | number,
-    @Body() body: { rating: number; comment?: string },
+    @Body() body: { rating?: unknown; comment?: unknown },
     @Req() req: any,
   ): Promise<any> {
     const userId = req.user?.id;
@@ -184,8 +185,8 @@ export class CustomerTicketController {
     const rating = await this.satisfactionService.create({
       ticketId: id,
       customerId: userId,
-      rating: Number(body?.rating),
-      comment: body?.comment,
+      rating: numberField(body?.rating),
+      comment: optionalText(body?.comment),
     });
     if (wantsPage(this.options, req)) {
       return back(routeUrl('escalated.customer.tickets.show', { ticket: ticket.referenceNumber }), {
