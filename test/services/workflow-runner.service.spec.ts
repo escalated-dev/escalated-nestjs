@@ -63,6 +63,20 @@ describe('WorkflowRunnerService', () => {
     expect(logRepo.save).toHaveBeenCalledWith(expect.objectContaining({ conditionsMatched: true }));
   });
 
+  it('logs only the actions that were carried out', async () => {
+    const done = { type: 'change_priority', value: 'urgent' };
+    const wf = buildWorkflow({ actions: [{ type: 'assign_agent', value: '300' }, done] });
+    workflowRepo.find.mockResolvedValue([wf]);
+    executor.execute.mockResolvedValue([done]);
+
+    await runner.runForEvent('ticket.created', buildTicket() as unknown as Ticket);
+
+    expect(logRepo.update).toHaveBeenCalledWith(
+      { id: 1 },
+      expect.objectContaining({ actionsExecutedRaw: [done] }),
+    );
+  });
+
   it('skips execution when conditions do not match but still logs', async () => {
     const wf = buildWorkflow({
       triggerEvent: 'ticket.created',
