@@ -18,6 +18,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, IsNull, Not, Repository, SelectQueryBuilder } from 'typeorm';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../../config/escalated.config';
+import { idFilter, pageNumber } from '../../config/request-fields';
 import { articleVoter, helpfulVote, requireUserId } from '../../config/request-user';
 import { KbArticle } from '../../entities/kb-article.entity';
 import { KbCategory } from '../../entities/kb-category.entity';
@@ -40,11 +41,6 @@ export function kebab(value: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 255);
-}
-
-function positiveInt(value: unknown, fallback: number): number {
-  const n = Number(value);
-  return Number.isInteger(n) && n > 0 ? n : fallback;
 }
 
 function plainQuery(query: Record<string, unknown>, keys: string[]) {
@@ -198,7 +194,7 @@ export class AdminKnowledgeBaseUiController extends KnowledgeBaseScreens {
   async articleIndex(@Query() query: Record<string, unknown>) {
     this.ensureEnabled();
     const filters = plainQuery(query, ['search', 'status', 'category_id']);
-    const page = positiveInt(query?.page, 1);
+    const page = pageNumber(query?.page);
     const perPage = 20;
     const list = this.articles
       .createQueryBuilder('article')
@@ -206,7 +202,7 @@ export class AdminKnowledgeBaseUiController extends KnowledgeBaseScreens {
     searchArticles(list, filters.search);
     if (filters.status) list.andWhere('article.status = :status', { status: filters.status });
     if (filters.category_id) {
-      list.andWhere('article.categoryId = :category', { category: Number(filters.category_id) });
+      list.andWhere('article.categoryId = :category', { category: idFilter(filters.category_id) });
     }
     const [rows, total] = await list
       .orderBy('article.createdAt', 'DESC')
@@ -375,7 +371,7 @@ export class CustomerKnowledgeBaseUiController extends KnowledgeBaseScreens {
   async index(@Query() query: Record<string, unknown>) {
     this.ensureEnabled();
     const filters = plainQuery(query, ['search', 'category']);
-    const page = positiveInt(query?.page, 1);
+    const page = pageNumber(query?.page);
     const perPage = 15;
     const list = this.articles
       .createQueryBuilder('article')
@@ -383,7 +379,7 @@ export class CustomerKnowledgeBaseUiController extends KnowledgeBaseScreens {
       .where('article.status = :published', { published: 'published' });
     searchArticles(list, filters.search);
     if (filters.category) {
-      list.andWhere('article.categoryId = :category', { category: Number(filters.category) });
+      list.andWhere('article.categoryId = :category', { category: idFilter(filters.category) });
     }
     const [[rows, total], roots, counts] = await Promise.all([
       list

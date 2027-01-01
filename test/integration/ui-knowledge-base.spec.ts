@@ -1,7 +1,15 @@
 import { INestApplication } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { KbArticle, KbCategory } from '../../src/entities';
-import { ADMIN, bootUi, cookieFrom, expectManifestProps, inertiaFetch, page } from './ui-harness';
+import {
+  ADMIN,
+  apiFetch,
+  bootUi,
+  cookieFrom,
+  expectManifestProps,
+  inertiaFetch,
+  page,
+} from './ui-harness';
 
 jest.setTimeout(60000);
 
@@ -235,6 +243,38 @@ describe('knowledge base screens (ui.enabled)', () => {
       });
       expect(filtered.props.filters).toEqual({ search: 'invoice', category: String(billing.id) });
       expect(filtered.props.articles.data.map((a: any) => a.id)).toEqual([invoices.id]);
+    });
+
+    it('answers list addresses with unusable values', async () => {
+      const json = async (path: string) => {
+        const res = await apiFetch(base, `/escalated${path}`, { as: 'customer' });
+        return { path, status: res.status, body: await res.json() };
+      };
+      for (const query of [
+        'page=zz',
+        'page=1.5',
+        'page=1&page=2',
+        'perPage=zz',
+        'search=a&search=b',
+      ]) {
+        const path = `/customer/kb/articles?${query}`;
+        expect(await json(path)).toMatchObject({ path, status: 200, body: { total: 2 } });
+      }
+      for (const query of ['categoryId=zz', 'categoryId=1&categoryId=2']) {
+        const path = `/customer/kb/articles?${query}`;
+        expect(await json(path)).toMatchObject({ path, status: 200, body: { total: 0 } });
+      }
+      for (const path of ['/customer/kb/search?q=a&q=b', '/widget/kb/search?q=a&q=b']) {
+        expect(await json(path)).toMatchObject({ path, status: 200 });
+      }
+      for (const number of ['zz', '1.5', '99999999999999999999', '1&page=2']) {
+        const path = `/customer/tickets?page=${number}`;
+        expect(await json(path)).toMatchObject({ path, status: 200, body: { total: 0 } });
+      }
+      for (const query of ['page=99999999999999999999', 'category=zz']) {
+        const list = await page(base, `/escalated/kb?${query}`, { as: 'customer' });
+        expect(list.props.articles.data).toEqual([]);
+      }
     });
 
     it('is public, like the knowledge base JSON routes', async () => {
