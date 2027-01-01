@@ -16,6 +16,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { TicketService } from '../../services/ticket.service';
+import { DepartmentService } from '../../services/department.service';
 import { ReplyService } from '../../services/reply.service';
 import { SatisfactionRatingService } from '../../services/satisfaction-rating.service';
 import type { Reply } from '../../entities/reply.entity';
@@ -31,6 +32,8 @@ import { routeUrl } from '../../ui/routes';
 import { UiDataService } from '../../ui/ui-data.service';
 import { publicReply, publicTicket } from '../../services/public-ticket';
 import { customerFilters } from '../../ui/controllers/customer-ui.controller';
+import { widgetDepartmentId } from '../widget/widget-input';
+import { customerText, customerTicketInput } from './ticket-input';
 
 /**
  * The customer ticket JSON API. With `ui.enabled`, the index, show and rate
@@ -45,6 +48,7 @@ export class CustomerTicketController {
     private readonly ticketService: TicketService,
     private readonly replyService: ReplyService,
     private readonly satisfactionService: SatisfactionRatingService,
+    private readonly departments: DepartmentService,
     @Optional() private readonly ui?: UiDataService,
     @Optional() @Inject(ESCALATED_OPTIONS) private readonly options?: EscalatedModuleOptions,
   ) {}
@@ -141,9 +145,14 @@ export class CustomerTicketController {
     const userId = req.user?.id;
     if (!userId) throw new ForbiddenException();
 
-    dto.channel = dto.channel || 'web';
+    const input = customerTicketInput(dto);
+    input.departmentId = await widgetDepartmentId(
+      this.departments,
+      dto.departmentId,
+      'departmentId',
+    );
     return publicTicket(
-      await this.ticketService.create(dto, userId, { customFieldsRequired: true }),
+      await this.ticketService.create(input, userId, { customFieldsRequired: true }),
     );
   }
 
@@ -162,9 +171,8 @@ export class CustomerTicketController {
     }
 
     // Customers can't create internal notes
-    dto.isInternal = false;
-    dto.type = 'reply';
-    return publicReply(await this.replyService.create(id, dto, userId), userId);
+    const reply = { body: customerText(dto, 'body'), type: 'reply', isInternal: false };
+    return publicReply(await this.replyService.create(id, reply, userId), userId);
   }
 
   @Post(':id/rate')
