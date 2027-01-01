@@ -1,4 +1,5 @@
 import { NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { numberField } from '../../config/request-fields';
 import { DepartmentService } from '../../services/department.service';
 
 /**
@@ -9,6 +10,47 @@ export function widgetValidationError(
   message: string,
 ): UnprocessableEntityException {
   return new UnprocessableEntityException({ message, errors: { [field]: [message] } });
+}
+
+const TICKET_PRIORITIES = ['low', 'medium', 'high', 'urgent', 'critical'];
+const MAX_TEXT = 65535;
+
+/** A text field of a widget form: what was sent, or undefined when it was left empty. */
+function widgetText(body: any, field: string, max: number): string | undefined {
+  const value = body?.[field];
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value !== 'string') {
+    throw widgetValidationError(field, `The ${field} must be text.`);
+  }
+  if (value.length > max) {
+    throw widgetValidationError(field, `The ${field} may not be longer than ${max} characters.`);
+  }
+  return value;
+}
+
+/** The fields of `POST widget/tickets` that the ticket keeps; 422 for one it cannot. */
+export function widgetTicketFields(body: any) {
+  const required = (field: string, max: number): string => {
+    const value = widgetText(body, field, max);
+    if (!value?.trim()) throw widgetValidationError(field, `The ${field} field is required.`);
+    return value;
+  };
+  const name = widgetText(body, 'name', 255);
+  const subject = required('subject', 500);
+  const description = required('description', MAX_TEXT);
+  const priority = body?.priority || 'medium';
+  if (!TICKET_PRIORITIES.includes(priority)) {
+    throw widgetValidationError('priority', 'The selected priority is invalid.');
+  }
+  return { name, subject, description, priority: priority as string };
+}
+
+/** The same for `POST widget/chat/start`. */
+export function widgetChatFields(body: any) {
+  return {
+    name: widgetText(body, 'name', 255),
+    message: widgetText(body, 'message', MAX_TEXT),
+  };
 }
 
 /**
@@ -22,7 +64,7 @@ export async function widgetDepartmentId(
 ): Promise<number | undefined> {
   if (value === undefined || value === null || value === '') return undefined;
 
-  const id = typeof value === 'number' ? value : Number(value);
+  const id = numberField(value);
   const department =
     Number.isInteger(id) && id > 0
       ? await departments.findById(id).catch((error) => {
