@@ -258,6 +258,15 @@ describe('WorkflowExecutorService', () => {
     });
   });
 
+  it('fills the placeholders of a note', async () => {
+    const ticket = buildTicket({ id: 10, subject: 'My laptop' }) as unknown as Ticket;
+    await executor.execute(ticket, [{ type: 'add_note', value: '{{subject}}: {{other}}' }]);
+
+    expect(replyRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({ body: 'My laptop: {{other}}', isInternal: true }),
+    );
+  });
+
   describe('insert_canned_reply', () => {
     it('creates an external reply with template interpolated against the ticket', async () => {
       const ticket = buildTicket({

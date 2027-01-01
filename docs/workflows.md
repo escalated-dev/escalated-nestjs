@@ -100,4 +100,4 @@ Conditions stored as a flat list are read as `all`.
 `change_status` (status slug), `change_priority`, `add_tag` and `remove_tag`
 (tag name; a slug or id also works), `set_department` (department id),
 `assign_agent` (host user id; skipped when that user may not have the ticket), `add_note` (body; `{{field}}` placeholders),
-`insert_canned_reply` (body), `add_follower` (host user id).
+`insert_canned_reply` (body, with the same placeholders), `add_follower` (host user id).
