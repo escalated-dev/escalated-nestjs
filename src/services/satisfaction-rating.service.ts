@@ -22,9 +22,7 @@ export class SatisfactionRatingService {
     comment?: string;
     ratingToken?: string;
   }): Promise<SatisfactionRating> {
-    if (!Number.isInteger(data.rating) || data.rating < 1 || data.rating > 5) {
-      throw new BadRequestException('Rating must be between 1 and 5');
-    }
+    this.assertRating(data.rating);
 
     const ticket = await this.ticketRepo.findOne({ where: { id: data.ticketId } });
     if (!ticket) throw new NotFoundException(`Ticket #${data.ticketId} not found`);
@@ -61,9 +59,16 @@ export class SatisfactionRatingService {
     comment?: string,
   ): Promise<SatisfactionRating> {
     const rating = await this.findByToken(token);
+    this.assertRating(ratingValue);
     rating.rating = ratingValue;
     if (comment) rating.comment = comment;
     return this.ratingRepo.save(rating);
+  }
+
+  private assertRating(rating: number): void {
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      throw new BadRequestException('Rating must be between 1 and 5');
+    }
   }
 
   async getStats(
