@@ -292,9 +292,9 @@ export class WidgetController {
 
   // KB search for widget
   @Get('kb/search')
-  async searchKb(@Query('q') query: string) {
-    if (!query) return [];
-    return this.kbService.searchArticles(query);
+  async searchKb(@Query('q') query: unknown) {
+    const q = optionalText(query);
+    return q ? this.kbService.searchArticles(q) : [];
   }
 
   @Get('kb/articles/:slug')

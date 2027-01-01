@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Not, Repository } from 'typeorm';
+import { pageNumber } from '../../config/request-fields';
 import { AgentCapacity } from '../../entities/agent-capacity.entity';
 import { AgentProfile } from '../../entities/agent-profile.entity';
 import { AuditLog } from '../../entities/audit-log.entity';
@@ -38,11 +39,6 @@ import { UiDataService } from '../ui-data.service';
 
 const AUDIT_FILTERS = ['user_id', 'action', 'auditable_type', 'date_from', 'date_to'] as const;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-
-function positiveInt(value: unknown, fallback: number): number {
-  const n = Number(value);
-  return Number.isInteger(n) && n > 0 ? n : fallback;
-}
 
 /**
  * The admin operations screens with no JSON route of the same path
@@ -208,7 +204,7 @@ export class AdminOperationsUiController {
     }
 
     const perPage = 50;
-    const current = positiveInt(query?.page, 1);
+    const current = pageNumber(query?.page);
     const [rows, total] = await qb
       .orderBy('log.createdAt', 'DESC')
       .addOrderBy('log.id', 'DESC')

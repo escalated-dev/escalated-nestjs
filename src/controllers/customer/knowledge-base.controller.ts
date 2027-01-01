@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Param,
+  ParseIntPipe,
   Query,
   Post,
   Body,
@@ -10,6 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { KnowledgeBaseService } from '../../services/knowledge-base.service';
+import { optionalText } from '../../config/request-fields';
 import { articleVoter, helpfulVote } from '../../config/request-user';
 import { EscalatedCustomerKnowledgeBaseGuard } from '../../guards/escalated-route.guard';
 
@@ -38,12 +40,16 @@ export class CustomerKnowledgeBaseController {
   }
 
   @Get('search')
-  async search(@Query('q') query: string) {
-    return this.kbService.searchArticles(query || '');
+  async search(@Query('q') query: unknown) {
+    return this.kbService.searchArticles(optionalText(query) ?? '');
   }
 
   @Post('articles/:id/rate')
-  async rateArticle(@Param('id') id: number, @Body('helpful') helpful: unknown, @Req() req: any) {
+  async rateArticle(
+    @Param('id', ParseIntPipe) id: number,
+    @Body('helpful') helpful: unknown,
+    @Req() req: any,
+  ) {
     const value = helpfulVote(helpful);
     if (value === null) {
       const message = 'The helpful field must be true or false.';
