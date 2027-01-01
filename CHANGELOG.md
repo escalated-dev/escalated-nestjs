@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The workflow log no longer counts an action that was skipped, such as an assignment to someone who may not have the ticket or a tag that does not exist.
 - Creating, changing and deleting a skill happen together with its agents or not at all. An agent sent twice is saved once instead of answering 500.
 - Creating an agent, deleting one and replacing their skills happen completely or not at all. A failure halfway could leave an agent without skills or without a capacity record. A skill sent twice is saved once instead of answering 500.
 - The `EscalationRuleContract` migration no longer gives the SLA policy column the text `NULL` as its default when it is rolled back on MariaDB with `type: 'mysql'`, which made the rollback fail.

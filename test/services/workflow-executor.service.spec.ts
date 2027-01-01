@@ -127,6 +127,21 @@ describe('WorkflowExecutorService', () => {
     });
   });
 
+  it('returns the actions it carried out, without the skipped ones', async () => {
+    const ticket = buildTicket({ id: 10, tags: [] }) as unknown as Ticket;
+    tagRepo.findOne.mockResolvedValue(null);
+    const note = { type: 'add_note', value: 'Done' };
+
+    const executed = await executor.execute(ticket, [
+      { type: 'add_tag', value: 'missing' },
+      { type: 'assign_agent', value: '0' },
+      { type: 'set_department', value: 'none' },
+      note,
+    ]);
+
+    expect(executed).toEqual([note]);
+  });
+
   describe('remove_tag', () => {
     it('detaches the tag from the ticket', async () => {
       const tag = { id: 7, name: 'VIP', slug: 'vip' };
