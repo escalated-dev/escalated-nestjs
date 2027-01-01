@@ -238,8 +238,9 @@ export class WorkflowExecutorService {
     );
   }
 
-  private async addNote(ticket: Ticket, body: string): Promise<void | false> {
-    if (!body) return false;
+  private async addNote(ticket: Ticket, template: string): Promise<void | false> {
+    if (!template) return false;
+    const body = this.interpolate(ticket, template);
     await this.replyRepo.save({
       ticketId: ticket.id,
       userId: 0,
@@ -250,13 +251,10 @@ export class WorkflowExecutorService {
   }
 
   /**
-   * Insert an external-visible reply built from a template. `{{field}}`
-   * placeholders are interpolated against the ticket via
-   * WorkflowEngineService.interpolateVariables. Unknown variables stay as
-   * literal `{{...}}` so the reader can see the gap.
+   * `{{field}}` placeholders replaced with the ticket's values. Unknown ones stay as
+   * they are, so the reader can see the gap.
    */
-  private async insertCannedReply(ticket: Ticket, template: string): Promise<void | false> {
-    if (!template) return false;
+  private interpolate(ticket: Ticket, template: string): string {
     const ticketMap: Record<string, string> = {};
     const raw = ticket as unknown as Record<string, unknown>;
     for (const key of Object.keys(raw)) {
@@ -265,7 +263,16 @@ export class WorkflowExecutorService {
       if (typeof v === 'object') continue;
       ticketMap[key] = String(v);
     }
-    const body = this.engine.interpolateVariables(template, ticketMap);
+    return this.engine.interpolateVariables(template, ticketMap);
+  }
+
+  /**
+   * Insert an external-visible reply built from a template with `{{field}}`
+   * placeholders.
+   */
+  private async insertCannedReply(ticket: Ticket, template: string): Promise<void | false> {
+    if (!template) return false;
+    const body = this.interpolate(ticket, template);
     await this.replyRepo.save({
       ticketId: ticket.id,
       userId: 0,
