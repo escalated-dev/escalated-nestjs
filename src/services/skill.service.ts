@@ -9,7 +9,7 @@ import { AgentProfile } from '../entities/agent-profile.entity';
 import { CreateSkillDto } from '../dto/admin/create-skill.dto';
 import { UpdateSkillDto } from '../dto/admin/update-skill.dto';
 import { AgentSkillEntryDto } from '../dto/admin/agent-skill.dto';
-import { UserId } from '../config/user-id-column';
+import { userIdKey, UserId } from '../config/user-id-column';
 import { inTransaction } from './transaction';
 
 export interface SkillListItem {
@@ -254,7 +254,7 @@ export class SkillService {
     await agentSkills.delete({ skillId });
     if (!agents.length) return;
 
-    const byUser = new Map(agents.map((agent) => [String(agent.userId), agent]));
+    const byUser = new Map(agents.map((agent) => [userIdKey(agent.userId), agent]));
     const rows = [...byUser.values()].map((agent) =>
       agentSkills.create({
         skillId,

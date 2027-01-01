@@ -416,6 +416,31 @@ export class TicketService {
   }
 
   /**
+   * Gives a ticket to an agent for an automation or a workflow, which announce it
+   * themselves. Checked and written against the same assignee and department, and again
+   * when either changed in between. Returns the ticket as it was, or null when the agent
+   * may not have it.
+   */
+  async assignChecked(id: number, agentId: UserId): Promise<Ticket | null> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const ticket = await this.unscoped(() => this.ticketRepo.findOne({ where: { id } }));
+      if (!ticket || !(await this.canTake(ticket, agentId, undefined, undefined, true))) {
+        return null;
+      }
+      const checked = {
+        id,
+        assigneeId: ticket.assigneeId ?? IsNull(),
+        departmentId: ticket.departmentId ?? IsNull(),
+      };
+      const { affected } = await this.unscoped(() =>
+        this.ticketRepo.update(checked, { updatedAt: new Date(), assigneeId: agentId }),
+      );
+      if (affected !== 0) return ticket;
+    }
+    throw new ConflictException('This ticket was changed in the meantime. Try again.');
+  }
+
+  /**
    * Changes a ticket in one transaction, before the ticket's own row with what
    * `alongside` writes (it gets the assignee that will be set); events go out once it is committed. The checks read the
    * ticket first, so the write is only for the assignee and department they saw.
