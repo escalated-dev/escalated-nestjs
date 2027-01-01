@@ -216,9 +216,22 @@ export class AgentService {
     }
   }
 
+  /**
+   * The profile, read in the transaction that changes its owner's rows: outside, SQLite
+   * also shows an owner that another transaction has not committed.
+   */
+  private async owned(manager: EntityManager, id: number): Promise<AgentProfile> {
+    const profile = await manager.withRepository(this.profileRepo).findOne({
+      where: { id },
+      relations: { departments: true },
+    });
+    if (!profile) throw new NotFoundException(`Agent profile #${id} not found`);
+    return profile;
+  }
+
   async delete(id: number): Promise<void> {
-    const profile = await this.findById(id);
     await inTransaction(this.profileRepo.manager, async (manager) => {
+      const profile = await this.owned(manager, id);
       await manager.withRepository(this.agentSkillRepo).delete({ userId: profile.userId });
       await manager.withRepository(this.profileRepo).remove(profile);
     });
@@ -233,7 +246,7 @@ export class AgentService {
     agentId: number,
     skills: number[] | AgentSkillAssignment[],
   ): Promise<AgentSkill[]> {
-    const profile = await this.findById(agentId);
+    await this.findById(agentId);
 
     const entries: AgentSkillAssignment[] = skills.map((entry) =>
       typeof entry === 'number' ? { skillId: entry } : entry,
@@ -249,15 +262,16 @@ export class AgentService {
       }
     }
 
-    const rows = assignments.map((a) =>
-      this.agentSkillRepo.create({
-        userId: profile.userId,
-        skillId: a.skillId,
-        proficiency: a.proficiency ?? 3,
-      }),
-    );
     return inTransaction(this.agentSkillRepo.manager, async (manager) => {
+      const profile = await this.owned(manager, agentId);
       const agentSkills = manager.withRepository(this.agentSkillRepo);
+      const rows = assignments.map((a) =>
+        agentSkills.create({
+          userId: profile.userId,
+          skillId: a.skillId,
+          proficiency: a.proficiency ?? 3,
+        }),
+      );
       await agentSkills.delete({ userId: profile.userId });
       return agentSkills.save(rows);
     });
