@@ -1,6 +1,7 @@
 import { DataSource } from 'typeorm';
 import * as entities from '../../src/entities';
 import { AgentCapacity, AgentProfile, AgentSkill, Skill, Ticket } from '../../src/entities';
+import { inTransaction } from '../../src/services/transaction';
 import { AgentService } from '../../src/services/agent.service';
 
 jest.setTimeout(60000);
@@ -68,6 +69,32 @@ describe('AgentService writes', () => {
 
     await expect(service.delete(agent.id)).rejects.toThrow();
     expect(await skillsOf(7)).toEqual([skills[0].id]);
+  });
+
+  it.each([
+    ['replaces', (id: number) => service.setSkills(id, [skills[1].id])],
+    ['deletes', (id: number) => service.delete(id)],
+  ])('%s the skills of the owner when a transfer is taken back', async (_name, change) => {
+    const ada = await service.create({ userId: 7, displayName: 'Ada' });
+    const ben = await service.create({ userId: 8, displayName: 'Ben' });
+    await service.setSkills(ben.id, [skills[0].id]);
+    await source.getRepository(AgentProfile).update(ben.id, { userId: 9 });
+
+    let undo!: () => void;
+    const gate = new Promise<void>((resolve) => (undo = resolve));
+    const other = inTransaction(source.manager, async (manager) => {
+      await manager.update(AgentProfile, ada.id, { userId: 8 });
+      await gate;
+      throw new Error('taken back');
+    });
+    while (Number((await service.findById(ada.id)).userId) !== 8)
+      await new Promise((resolve) => setTimeout(resolve, 1));
+
+    const done = change(ada.id);
+    setTimeout(undo, 50);
+    await expect(other).rejects.toThrow('taken back');
+    await done;
+    expect(await skillsOf(8)).toEqual([skills[0].id]);
   });
 
   it('creates no profile when its capacity cannot be saved', async () => {
