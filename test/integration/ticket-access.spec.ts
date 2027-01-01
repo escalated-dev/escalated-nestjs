@@ -6,9 +6,10 @@ import { TicketAccess, validateTicketAccess } from '../../src/config/ticket-acce
 import { WIDGET_EMBED_ORIGIN } from '../../src/config/widget-embed';
 import { ChatSessionService } from '../../src/services/chat-session.service';
 import { MacroService } from '../../src/services/macro.service';
+import { AutomationService } from '../../src/services/automation.service';
+import { WorkflowExecutorService } from '../../src/services/workflow-executor.service';
 import { TicketService } from '../../src/services/ticket.service';
 import { TicketSubjectService } from '../../src/services/ticket-subject.service';
-import { AutomationService } from '../../src/services/automation.service';
 import { EscalationService } from '../../src/services/escalation.service';
 import { WorkflowEngineService } from '../../src/services/workflow-engine.service';
 import { ESCALATED_EVENTS } from '../../src/events/escalated.events';
@@ -366,6 +367,49 @@ describe('configurable ticket access over HTTP', () => {
       );
       check.mockRestore();
       expect((await fresh(target.id)).assigneeId).toBeNull();
+    });
+
+    it('checks an automation or workflow assignment again when the ticket moved meanwhile', async () => {
+      const tickets = app.get(TicketService);
+      const assign: Array<(target: Ticket) => Promise<unknown>> = [
+        async () => {
+          const automations = app.get(AutomationService, { strict: false });
+          const { id } = await automations.create({
+            name: 'Assign',
+            active: true,
+            conditions: [],
+            actions: [{ type: 'assign', value: String(OWN_AGENT) }],
+          });
+          await automations.run();
+          await automations.delete(id);
+        },
+        (target) =>
+          app
+            .get(WorkflowExecutorService, { strict: false })
+            .execute(target, [{ type: 'assign_agent', value: String(OWN_AGENT) }]),
+      ];
+      for (const run of assign) {
+        const target = await inOwn();
+        const canTake = tickets.canTake.bind(tickets);
+        let moved = false;
+        const check = jest.spyOn(tickets, 'canTake').mockImplementation(async (ticket, ...rest) => {
+          const allowed = await canTake(ticket, ...rest);
+          if (ticket.id === target.id && !moved) {
+            moved = true;
+            await source
+              .getRepository(Ticket)
+              .update(target.id, { departmentId: hidden.departmentId });
+          }
+          return allowed;
+        });
+        try {
+          await run(target);
+        } finally {
+          check.mockRestore();
+        }
+        expect(moved).toBe(true);
+        expect((await fresh(target.id)).assigneeId).toBeNull();
+      }
     });
 
     it('announces nothing for an assignee who stays, whatever the type of the id', async () => {

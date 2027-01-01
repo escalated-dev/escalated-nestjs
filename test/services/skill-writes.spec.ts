@@ -85,7 +85,7 @@ describe('SkillService writes', () => {
   it('saves an agent sent twice once, with the last proficiency', async () => {
     const agents = [
       { userId: 7, proficiency: 2 },
-      { userId: 7, proficiency: 5 },
+      { userId: '007', proficiency: 5 },
     ];
     const skill = await service.create({ name: 'Billing', agents });
     expect(skill.agentSkills.map((row) => row.proficiency)).toEqual([5]);
