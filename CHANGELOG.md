@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Ticket and knowledge base lists and searches ignore a page, search or category in the address that is not usable. They answered 500.
 - The customer ticket API answers 422 with the field name for a field that is missing, too long, of the wrong type or not one of the choices, also without a `ValidationPipe` in the host application. It answered 500 or stored the value.
 - Widget, chat and guest forms answer 422 with the field name when a field is missing, too long or not text. They answered 500 or stored the value.
 - A rating by link is refused unless it is a whole number from 1 to 5, like every other rating. Any number was stored before and counted in the averages.

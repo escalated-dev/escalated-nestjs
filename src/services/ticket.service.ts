@@ -18,6 +18,7 @@ import {
   caseSensitiveEquals,
 } from '../config/ticket-access';
 import { SlaService } from './sla.service';
+import { pageNumber, positiveInt } from '../config/request-fields';
 import { comparableUserId, type UserId } from '../config/user-id-column';
 import { accessFeatureEnabled } from '../access/access-features';
 import { Ticket } from '../entities/ticket.entity';
@@ -370,8 +371,8 @@ export class TicketService {
     const sortDir = (filters.sortDirection?.toUpperCase() as 'ASC' | 'DESC') || 'DESC';
     qb.orderBy(`ticket.${sortBy}`, sortDir);
 
-    const page = filters.page || 1;
-    const perPage = filters.perPage || 25;
+    const page = pageNumber(filters.page);
+    const perPage = positiveInt(filters.perPage, 25);
     qb.skip((page - 1) * perPage).take(perPage);
 
     const [data, total] = await qb.getManyAndCount();

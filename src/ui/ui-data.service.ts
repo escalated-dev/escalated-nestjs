@@ -1,4 +1,5 @@
 import { Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { pageNumber, positiveInt } from '../config/request-fields';
 import {
   NOT_SOLVED_STATUS_PARAMS,
   notSolvedStatusSql,
@@ -73,11 +74,6 @@ function startOfWeek(): Date {
   const date = startOfToday();
   date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
   return date;
-}
-
-function positiveInt(value: unknown, fallback: number, max = Number.MAX_SAFE_INTEGER): number {
-  const number = Number(value);
-  return Number.isInteger(number) && number > 0 ? Math.min(number, max) : fallback;
 }
 
 /** How close a due SLA target has to be for the ticket to be "at risk". */
@@ -301,7 +297,7 @@ export class UiDataService {
     const sort = SORTABLE[String(filters.sort_by ?? '')] ?? 'createdAt';
     const direction = String(filters.sort_dir ?? 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
     const perPage = positiveInt(filters.per_page, 25, 100);
-    const page = positiveInt(filters.page, 1);
+    const page = pageNumber(filters.page);
     query
       .orderBy(`ticket.${sort}`, direction)
       .addOrderBy('ticket.id', direction)

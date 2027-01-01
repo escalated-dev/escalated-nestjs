@@ -2,6 +2,7 @@ import { createHash } from 'crypto';
 import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { idFilter, optionalText, pageNumber, positiveInt } from '../config/request-fields';
 import { KbCategory } from '../entities/kb-category.entity';
 import { KbArticle } from '../entities/kb-article.entity';
 import { SsoMessageIdsService } from './sso-message-ids.service';
@@ -82,24 +83,27 @@ export class KnowledgeBaseService {
       .leftJoinAndSelect('article.category', 'category');
 
     if (filters?.categoryId) {
-      qb.andWhere('article.categoryId = :categoryId', { categoryId: filters.categoryId });
+      qb.andWhere('article.categoryId = :categoryId', {
+        categoryId: idFilter(filters.categoryId),
+      });
     }
 
     if (filters?.status) {
       qb.andWhere('article.status = :status', { status: filters.status });
     }
 
-    if (filters?.search) {
+    const search = optionalText(filters?.search);
+    if (search) {
       qb.andWhere(
         `(${likeContains('article.title', 'search')} OR ${likeContains('article.content', 'search')})`,
-        { search: containsPattern(filters.search) },
+        { search: containsPattern(search) },
       );
     }
 
     qb.orderBy('article.sortOrder', 'ASC');
 
-    const page = filters?.page || 1;
-    const perPage = filters?.perPage || 25;
+    const page = pageNumber(filters?.page);
+    const perPage = positiveInt(filters?.perPage, 25);
     qb.skip((page - 1) * perPage).take(perPage);
 
     const [data, total] = await qb.getManyAndCount();
