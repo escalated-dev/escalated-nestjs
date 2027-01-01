@@ -43,7 +43,11 @@ describe('shared widget API contract', () => {
 
   beforeEach(async () => {
     const moduleRef = await bootEscalatedModule({
-      escalated: { enableWebsockets: false, guestAccess: outbox.options() },
+      escalated: {
+        enableWebsockets: false,
+        guestAccess: outbox.options(),
+        guestRateLimit: { enabled: false },
+      },
     });
     source = moduleRef.get(DataSource);
     await source.initialize();
@@ -183,6 +187,30 @@ describe('shared widget API contract', () => {
       expect(await source.getRepository(Ticket).count()).toBe(0);
     });
 
+    it('answers 422 for a field it cannot keep, and the code stays usable', async () => {
+      const valid = await ticketBody();
+      const odd = { toString: 1 };
+      const refused: Array<[string, unknown]> = [
+        ['subject', odd],
+        ['subject', undefined],
+        ['subject', 'x'.repeat(501)],
+        ['description', null],
+        ['name', 'x'.repeat(256)],
+        ['priority', odd],
+      ];
+      for (const [field, value] of refused) {
+        const { status, data } = await call('POST', '/tickets', { ...valid, [field]: value });
+        expect([field, status, Object.keys(data.errors ?? {})]).toEqual([field, 422, [field]]);
+      }
+      for (const field of ['email', 'department_id']) {
+        const other = await ticketBody();
+        expect((await call('POST', '/tickets', { ...other, [field]: odd })).status).toBe(422);
+      }
+      expect((await call('POST', '/tickets')).status).toBe(422);
+      expect(await source.getRepository(Ticket).count()).toBe(0);
+      expect((await call('POST', '/tickets', valid)).status).toBe(201);
+    });
+
     it('treats an empty department as none', async () => {
       const { status } = await call('POST', '/tickets', {
         ...(await ticketBody()),
@@ -246,6 +274,23 @@ describe('shared widget API contract', () => {
 
       expect(status).toBe(422);
       expect(data.errors.department_id).toBeDefined();
+    });
+
+    it('answers 422 when a field of a new chat is not text', async () => {
+      const email = 'field@example.com';
+      const code = await proof(email, 'chat');
+      for (const field of ['name', 'message']) {
+        for (const value of [{ toString: 1 }, ['x'], 5]) {
+          const { status, data } = await call('POST', '/chat/start', {
+            email,
+            message: 'Hi',
+            ...code,
+            [field]: value,
+          });
+          expect([field, status, Object.keys(data.errors ?? {})]).toEqual([field, 422, [field]]);
+        }
+      }
+      expect(await source.getRepository(ChatSession).count()).toBe(0);
     });
 
     it('exchanges messages through /chat/:id/messages', async () => {

@@ -110,7 +110,7 @@ export class MobileGuestTicketsService {
     const priority =
       rawPriority === undefined || rawPriority === null || rawPriority === ''
         ? 'medium'
-        : String(rawPriority);
+        : rawPriority;
     if (!(PRIORITIES as readonly string[]).includes(priority)) {
       errors.priority = ['The selected priority is invalid.'];
     }

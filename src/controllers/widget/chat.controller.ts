@@ -22,7 +22,7 @@ import { Repository } from 'typeorm';
 import { embedOrigin } from '../../services/widget-origins.service';
 import { sanitizeWidgetMetadata } from '../../services/widget-metadata';
 import { numberField } from '../../config/request-fields';
-import { widgetDepartmentId, widgetValidationError } from './widget-input';
+import { widgetChatFields, widgetDepartmentId, widgetValidationError } from './widget-input';
 import { GuestTicketsService } from '../../services/guest-tickets.service';
 import { GuestThrottle, GuestThrottleGuard } from '../../guards/guest-throttle.guard';
 
@@ -92,19 +92,24 @@ export class WidgetChatController {
     },
     @Req() req?: any,
   ) {
-    return this.guestTickets.withProof(body, 'chat', () => this.startChat(body, req));
+    const fields = widgetChatFields(body);
+    return this.guestTickets.withProof(body, 'chat', () => this.startChat(body, fields, req));
   }
 
-  private async startChat(body: any, req?: any) {
+  private async startChat(
+    body: any,
+    { name, message }: ReturnType<typeof widgetChatFields>,
+    req?: any,
+  ) {
     const metadata = sanitizeWidgetMetadata(body.metadata, embedOrigin(req));
     const departmentId = await widgetDepartmentId(
       this.departmentService,
       body.department_id ?? body.departmentId,
     );
     const session = await this.chatSessionService.start(
-      body.name || 'Visitor',
+      name || 'Visitor',
       body.email,
-      body.message,
+      message,
       departmentId,
       metadata,
     );
