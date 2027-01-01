@@ -80,9 +80,7 @@ export function guestAccessTtlMinutes(options?: EscalatedModuleOptions | null): 
 }
 
 export function normalizeEmail(email: unknown): string {
-  return String(email ?? '')
-    .trim()
-    .toLowerCase();
+  return typeof email === 'string' ? email.trim().toLowerCase() : '';
 }
 
 export interface GuestGrant {

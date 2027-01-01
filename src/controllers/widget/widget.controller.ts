@@ -25,7 +25,7 @@ import { SettingsService } from '../../services/settings.service';
 import { DepartmentService } from '../../services/department.service';
 import { embedOrigin } from '../../services/widget-origins.service';
 import { sanitizeWidgetMetadata } from '../../services/widget-metadata';
-import { widgetDepartmentId } from './widget-input';
+import { widgetDepartmentId, widgetTicketFields } from './widget-input';
 import { GuestAccessGuard } from '../../guards/guest-access.guard';
 import { PublicSubmitThrottleGuard } from '../../guards/public-submit-throttle.guard';
 import { GuestThrottle, GuestThrottleGuard } from '../../guards/guest-throttle.guard';
@@ -153,14 +153,20 @@ export class WidgetController {
     @Res({ passthrough: true }) res?: any,
   ) {
     privateGuestResponse(res);
+    // Checked before the code is spent.
+    const fields = widgetTicketFields(body);
     // A guest proves the email first; a host-authenticated user needs no code.
-    if (body?.email) {
-      return this.guestTickets.withProof(body, 'ticket', () => this.fileTicket(body, req));
+    if (body.email) {
+      return this.guestTickets.withProof(body, 'ticket', () => this.fileTicket(body, fields, req));
     }
-    return this.fileTicket(body, req);
+    return this.fileTicket(body, fields, req);
   }
 
-  private async fileTicket(body: WidgetCreateTicketBody, req?: any) {
+  private async fileTicket(
+    body: WidgetCreateTicketBody,
+    { name, subject, description, priority }: ReturnType<typeof widgetTicketFields>,
+    req?: any,
+  ) {
     let contactId: number | null = null;
     let requesterId: UserId;
 
@@ -171,7 +177,7 @@ export class WidgetController {
     const authenticatedUserId: UserId | undefined = embedOrigin(req) ? undefined : req?.user?.id;
 
     if (body.email) {
-      const contact = await this.contactService.findOrCreateByEmail(body.email, body.name);
+      const contact = await this.contactService.findOrCreateByEmail(body.email, name);
       contactId = contact.id;
       requesterId = this.requesterIdForPolicy(policy);
     } else if (
@@ -187,9 +193,9 @@ export class WidgetController {
 
     const ticket = await this.ticketService.create(
       {
-        subject: body.subject,
-        description: body.description,
-        priority: body.priority || 'medium',
+        subject,
+        description,
+        priority,
         channel: 'widget',
         departmentId,
         contactId,
