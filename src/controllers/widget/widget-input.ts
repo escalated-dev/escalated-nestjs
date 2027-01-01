@@ -61,6 +61,7 @@ export function widgetChatFields(body: any) {
 export async function widgetDepartmentId(
   departments: DepartmentService,
   value: unknown,
+  field = 'department_id',
 ): Promise<number | undefined> {
   if (value === undefined || value === null || value === '') return undefined;
 
@@ -73,7 +74,7 @@ export async function widgetDepartmentId(
         })
       : null;
   if (!department || department.isActive === false) {
-    throw widgetValidationError('department_id', 'The selected department is invalid.');
+    throw widgetValidationError(field, 'The selected department is invalid.');
   }
   return department.id;
 }

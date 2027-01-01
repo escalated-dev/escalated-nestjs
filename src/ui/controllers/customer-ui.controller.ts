@@ -15,6 +15,7 @@ import {
 import { isSolvedStatus, pickDefaultStatus } from '../../entities/status-category';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { numberField } from '../../config/request-fields';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../../config/escalated.config';
 import { requireUserId } from '../../config/request-user';
 import type { UserId } from '../../config/user-id-column';
@@ -124,7 +125,7 @@ export class CustomerUiController {
     }
     let departmentId: number | undefined;
     if (body?.department_id != null && body.department_id !== '') {
-      departmentId = Number(body.department_id);
+      departmentId = numberField(body.department_id);
       const known = (await this.data.departmentOptions()).some((d) => d.id === departmentId);
       if (!Number.isInteger(departmentId) || !known) {
         throw new UiValidationException({ department_id: 'The selected department is invalid.' });
