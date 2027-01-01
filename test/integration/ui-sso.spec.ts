@@ -604,6 +604,16 @@ describe('SSO switched on', () => {
       expect(w.host.signedIn).toEqual([501, 501]);
     });
 
+    it('refuses a token that is not text', async () => {
+      const res = await fetch(`${w.base}/escalated/sso/jwt/callback`, {
+        method: 'POST',
+        headers: { accept: 'text/html', 'content-type': 'application/json' },
+        body: JSON.stringify({ jwt: { toString: 1 } }),
+      });
+      expect(res.status).toBe(403);
+      expect(w.host.signedIn).toEqual([]);
+    });
+
     it('refuses a bad signature, alg none, another algorithm, and algorithm confusion', async () => {
       expect((await callback(token({}, {}, 'another-secret-of-enough-length'))).status).toBe(403);
       const unsigned = jwt.sign(

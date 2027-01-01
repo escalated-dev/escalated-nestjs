@@ -14,6 +14,7 @@ import {
 import { HttpAdapterHost, ModuleRef } from '@nestjs/core';
 import { getDataSourceToken } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
+import { optionalText } from '../config/request-fields';
 import { RequiresAccessFeature } from '../access/access-feature.guard';
 import { accessFeatureEnabled } from '../access/access-features';
 import {
@@ -124,7 +125,7 @@ export class SsoController {
   @RequiresAccessFeature('sso')
   async samlAcs(@Req() req: any, @Res() res: any) {
     await this.require('saml');
-    const samlResponse = String(req.body?.SAMLResponse ?? '');
+    const samlResponse = optionalText(req.body?.SAMLResponse) ?? '';
     let requestId: string | undefined;
     let identity: SsoIdentity;
     try {
@@ -179,7 +180,7 @@ export class SsoController {
       throw new NotFoundException();
     }
     await this.require('jwt');
-    const token = String(req.body?.jwt ?? req.query?.jwt ?? '');
+    const token = optionalText(req.body?.jwt ?? req.query?.jwt) ?? '';
     return this.signIn(req, res, () => this.sso.validateJwt(token));
   }
 
