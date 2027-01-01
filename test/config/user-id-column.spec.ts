@@ -1,4 +1,9 @@
-import { isStoredUserId, userKeyType, userIdColumn } from '../../src/config/user-id-column';
+import {
+  isStoredUserId,
+  userKeyType,
+  userIdColumn,
+  userIdKey,
+} from '../../src/config/user-id-column';
 
 describe('user-id-column', () => {
   const envKey = 'ESCALATED_USER_KEY_TYPE';
@@ -46,6 +51,16 @@ describe('user-id-column', () => {
       process.env[envKey] = type;
       expect(isStoredUserId(sent, stored)).toBe(same);
     });
+  });
+
+  it('gives ids that are stored as the same value one key', () => {
+    const keys = (type: string, ids: Array<number | string>) => {
+      process.env[envKey] = type;
+      return new Set(ids.map(userIdKey)).size;
+    };
+    expect(keys('int', [7, '7', '007'])).toBe(1);
+    expect(keys('bigint', ['9007199254740992', '9007199254740993'])).toBe(2);
+    expect(keys('string', ['7', '007'])).toBe(2);
   });
 
   describe('userIdColumn', () => {

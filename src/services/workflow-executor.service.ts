@@ -210,17 +210,15 @@ export class WorkflowExecutorService {
   private async assignAgent(ticket: Ticket, value: string): Promise<void> {
     const assigneeId: UserId = value.trim();
     if (!assigneeId || assigneeId === '0') return;
-    if (
-      this.tickets &&
-      !(await this.tickets.canTake(ticket, assigneeId, undefined, undefined, true))
-    ) {
+    const before = this.tickets ? await this.tickets.assignChecked(ticket.id, assigneeId) : ticket;
+    if (!before) {
       this.logger.warn(
         `assign_agent: user #${assigneeId} cannot be assigned ticket #${ticket.id}, skipping`,
       );
       return;
     }
-    const previousAssigneeId = ticket.assigneeId ?? null;
-    await this.ticketRepo.update(ticket.id, { assigneeId });
+    const previousAssigneeId = before.assigneeId ?? null;
+    if (!this.tickets) await this.ticketRepo.update(ticket.id, { assigneeId });
     await this.activityRepo.save({
       ticketId: ticket.id,
       userId: 0,

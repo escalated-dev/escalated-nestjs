@@ -91,15 +91,19 @@ export function comparableUserId<T extends UserId | null | undefined>(userId: T)
 }
 
 /**
- * Whether a host user id is the one stored in a {@link userIdColumn}, given as the
- * text the database returned: for number keys '042' is 42, compared without rounding
- * a bigint. String and uuid keys are stored as they were sent, so any difference counts.
+ * The one text for every way to write a host user id that a {@link userIdColumn} stores
+ * as the same value: for number keys '042' is 42, without rounding a bigint. String and
+ * uuid keys are stored as they were sent, so any difference counts.
  */
-export function isStoredUserId(userId: UserId, stored: string): boolean {
+export function userIdKey(userId: UserId): string {
   const sent = String(userId);
   const whole = /^\s*[+-]?\d+\s*$/;
-  if (['int', 'bigint'].includes(userKeyType()) && whole.test(sent) && whole.test(stored)) {
-    return BigInt(sent) === BigInt(stored);
-  }
-  return sent === stored;
+  return ['int', 'bigint'].includes(userKeyType()) && whole.test(sent)
+    ? BigInt(sent).toString()
+    : sent;
+}
+
+/** Whether a host user id is the one stored, given as the text the database returned. */
+export function isStoredUserId(userId: UserId, stored: string): boolean {
+  return userIdKey(userId) === userIdKey(stored);
 }
