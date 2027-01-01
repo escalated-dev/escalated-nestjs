@@ -136,6 +136,54 @@ describe('ticket ownership over HTTP', () => {
       expect(await source.getRepository(SatisfactionRating).count()).toBe(0);
     });
 
+    it.each([0, 6, 2.5, null, ['4'], { toString: 1 }])('refuses the rating %j', async (rating) => {
+      const own = await call(
+        'POST',
+        `/escalated/customer/tickets/${ticket.id}/rate`,
+        { role: 'customer', user: CUSTOMER },
+        { rating },
+      );
+      expect(own.status).toBe(400);
+
+      const ratings = source.getRepository(SatisfactionRating);
+      const sent = await ratings.save({
+        ticketId: ticket.id,
+        customerId: CUSTOMER,
+        rating: 3,
+        ratingToken: 'mailed',
+      });
+      const byToken = await call(
+        'POST',
+        '/escalated/widget/rate/mailed',
+        { role: 'guest' },
+        { rating },
+      );
+      const stored = await ratings.findOneByOrFail({ id: sent.id });
+      await ratings.delete(sent.id);
+      expect(byToken.status).toBe(400);
+      expect(stored.rating).toBe(3);
+    });
+
+    it('leaves out a comment that is not text', async () => {
+      const ratings = source.getRepository(SatisfactionRating);
+      await ratings.save({
+        ticketId: ticket.id,
+        customerId: CUSTOMER,
+        rating: 3,
+        ratingToken: 'mailed',
+      });
+      const res = await call(
+        'POST',
+        '/escalated/widget/rate/mailed',
+        { role: 'guest' },
+        { rating: 4, comment: { toString: 1 } },
+      );
+      const stored = await ratings.findOneByOrFail({ ratingToken: 'mailed' });
+      await ratings.delete(stored.id);
+      expect(res.status).toBe(201);
+      expect(stored).toMatchObject({ rating: 4, comment: null });
+    });
+
     it('accepts the requester rating their own ticket', async () => {
       const res = await call(
         'POST',

@@ -30,6 +30,7 @@ import { GuestAccessGuard } from '../../guards/guest-access.guard';
 import { PublicSubmitThrottleGuard } from '../../guards/public-submit-throttle.guard';
 import { GuestThrottle, GuestThrottleGuard } from '../../guards/guest-throttle.guard';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../../config/escalated.config';
+import { numberField, optionalText } from '../../config/request-fields';
 import { UserId } from '../../config/user-id-column';
 import { ESCALATED_EVENTS, TicketSignupInviteEvent } from '../../events/escalated.events';
 import { GuestTicketsService } from '../../services/guest-tickets.service';
@@ -304,9 +305,13 @@ export class WidgetController {
   @Post('rate/:token')
   async submitRating(
     @Param('token') token: string,
-    @Body() body: { rating: number; comment?: string },
+    @Body() body: { rating?: unknown; comment?: unknown },
   ) {
-    return this.satisfactionService.submitByToken(token, body.rating, body.comment);
+    return this.satisfactionService.submitByToken(
+      token,
+      numberField(body?.rating),
+      optionalText(body?.comment),
+    );
   }
 }
 

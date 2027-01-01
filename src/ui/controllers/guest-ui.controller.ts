@@ -14,6 +14,7 @@ import { isSolvedStatus } from '../../entities/status-category';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { numberField } from '../../config/request-fields';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../../config/escalated.config';
 import { widgetDepartmentId } from '../../controllers/widget/widget-input';
 import { SatisfactionRating } from '../../entities/satisfaction-rating.entity';
@@ -192,7 +193,7 @@ export class GuestUiController {
   ) {
     privateGuestResponse(res);
     const ticket = await this.granted(token);
-    const rating = Number(body?.rating);
+    const rating = numberField(body?.rating);
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
       throw new UiValidationException({ rating: 'The rating must be between 1 and 5.' });
     }
