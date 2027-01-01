@@ -179,10 +179,9 @@ export class SkillService {
       description: dto.description ?? null,
     });
 
-    skill.routingTags = await this.resolveTags(dto.routingTagIds);
-    skill.routingDepartments = await this.resolveDepartments(dto.routingDepartmentIds);
-
     const saved = await inTransaction(this.skillRepo.manager, async (manager) => {
+      skill.routingTags = await this.resolveTags(manager, dto.routingTagIds);
+      skill.routingDepartments = await this.resolveDepartments(manager, dto.routingDepartmentIds);
       const created = await manager.withRepository(this.skillRepo).save(skill);
       await this.syncAgents(manager, created.id, dto.agents ?? []);
       return created;
@@ -195,25 +194,27 @@ export class SkillService {
   }
 
   async update(id: number, dto: UpdateSkillDto): Promise<Skill> {
-    const skill = await this.skillRepo.findOne({
-      where: { id },
-      relations: { routingTags: true, routingDepartments: true },
-    });
-    if (!skill) throw new NotFoundException(`Skill #${id} not found`);
-
-    if (dto.name !== undefined) skill.name = dto.name;
-    if (dto.slug !== undefined) skill.slug = dto.slug;
-    if (dto.description !== undefined) skill.description = dto.description;
-
-    if (dto.routingTagIds !== undefined) {
-      skill.routingTags = await this.resolveTags(dto.routingTagIds);
-    }
-    if (dto.routingDepartmentIds !== undefined) {
-      skill.routingDepartments = await this.resolveDepartments(dto.routingDepartmentIds);
-    }
-
     await inTransaction(this.skillRepo.manager, async (manager) => {
-      await manager.withRepository(this.skillRepo).save(skill);
+      // Read in here: outside, SQLite also shows what another transaction has not committed.
+      const skills = manager.withRepository(this.skillRepo);
+      const skill = await skills.findOne({
+        where: { id },
+        relations: { routingTags: true, routingDepartments: true },
+      });
+      if (!skill) throw new NotFoundException(`Skill #${id} not found`);
+
+      if (dto.name !== undefined) skill.name = dto.name;
+      if (dto.slug !== undefined) skill.slug = dto.slug;
+      if (dto.description !== undefined) skill.description = dto.description;
+
+      if (dto.routingTagIds !== undefined) {
+        skill.routingTags = await this.resolveTags(manager, dto.routingTagIds);
+      }
+      if (dto.routingDepartmentIds !== undefined) {
+        skill.routingDepartments = await this.resolveDepartments(manager, dto.routingDepartmentIds);
+      }
+
+      await skills.save(skill);
       if (dto.agents !== undefined) await this.syncAgents(manager, id, dto.agents);
     });
 
@@ -224,21 +225,23 @@ export class SkillService {
   }
 
   async delete(id: number): Promise<void> {
-    const skill = await this.findById(id);
     await inTransaction(this.skillRepo.manager, async (manager) => {
+      const skills = manager.withRepository(this.skillRepo);
+      const skill = await skills.findOne({ where: { id } });
+      if (!skill) throw new NotFoundException(`Skill #${id} not found`);
       await manager.withRepository(this.agentSkillRepo).delete({ skillId: id });
-      await manager.withRepository(this.skillRepo).remove(skill);
+      await skills.remove(skill);
     });
   }
 
-  private async resolveTags(ids?: number[]): Promise<Tag[]> {
+  private async resolveTags(manager: EntityManager, ids?: number[]): Promise<Tag[]> {
     if (!ids?.length) return [];
-    return this.tagRepo.findBy({ id: In(ids) });
+    return manager.withRepository(this.tagRepo).findBy({ id: In(ids) });
   }
 
-  private async resolveDepartments(ids?: number[]): Promise<Department[]> {
+  private async resolveDepartments(manager: EntityManager, ids?: number[]): Promise<Department[]> {
     if (!ids?.length) return [];
-    return this.departmentRepo.findBy({ id: In(ids) });
+    return manager.withRepository(this.departmentRepo).findBy({ id: In(ids) });
   }
 
   /** Replaces the skill's agents. The last entry for an agent counts. */
