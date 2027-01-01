@@ -412,6 +412,21 @@ describe('configurable ticket access over HTTP', () => {
       }
     });
 
+    it('unassigns an agent who may not have the ticket where a workflow moves it', async () => {
+      const target = await inOwn();
+      const tickets = app.get(TicketService);
+      await tickets.update(target.id, { assigneeId: OWN_AGENT }, 1);
+      await app
+        .get(WorkflowExecutorService, { strict: false })
+        .execute(await fresh(target.id), [
+          { type: 'set_department', value: String(hidden.departmentId) },
+        ]);
+      expect(await fresh(target.id)).toMatchObject({
+        departmentId: hidden.departmentId,
+        assigneeId: null,
+      });
+    });
+
     it('announces nothing for an assignee who stays, whatever the type of the id', async () => {
       const events = app.get(EventEmitter2);
       const target = await inOwn();

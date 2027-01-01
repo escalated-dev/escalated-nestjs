@@ -108,6 +108,13 @@ export class WorkflowExecutorService {
   private async setDepartment(ticket: Ticket, value: string): Promise<void | false> {
     const departmentId = Number(value);
     if (!Number.isFinite(departmentId)) return false;
+    if (this.tickets) {
+      // Checks the assignee, who may not have the ticket in the new department, and
+      // announces the move.
+      const { assigneeId } = await this.tickets.update(ticket.id, { departmentId }, 0);
+      Object.assign(ticket, { departmentId, assigneeId: assigneeId ?? null });
+      return;
+    }
     const previous = ticket.departmentId ?? null;
     await this.ticketRepo.update(ticket.id, { departmentId });
     if (previous === departmentId) return;
