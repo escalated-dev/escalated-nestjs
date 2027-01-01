@@ -9,10 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- A customer who creates a ticket through the JSON API can no longer set its status, assignee, tags or contact.
 - Automations and workflows no longer assign a ticket to someone who may not have it, as elsewhere: a user who is not staff, an inactive agent profile, or staff who cannot see the ticket. The ticket stays as it was and a warning is logged.
 
 ### Fixed
 
+- The customer ticket API answers 422 with the field name for a field that is missing, too long, of the wrong type or not one of the choices, also without a `ValidationPipe` in the host application. It answered 500 or stored the value.
 - Widget, chat and guest forms answer 422 with the field name when a field is missing, too long or not text. They answered 500 or stored the value.
 - A rating by link is refused unless it is a whole number from 1 to 5, like every other rating. Any number was stored before and counted in the averages.
 - The workflow log no longer counts an action that was skipped, such as an assignment to someone who may not have the ticket or a tag that does not exist.

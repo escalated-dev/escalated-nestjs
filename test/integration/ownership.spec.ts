@@ -124,6 +124,57 @@ describe('ticket ownership over HTTP', () => {
     });
   });
 
+  describe('the customer ticket API', () => {
+    const post = (path: string, body: unknown) =>
+      call(
+        'POST',
+        `/escalated/customer/tickets${path}`,
+        { role: 'customer', user: CUSTOMER },
+        body,
+      );
+    const valid = { subject: 'New', description: 'Details' };
+    const odd = { toString: 1 };
+
+    it.each([
+      ['subject', odd],
+      ['subject', undefined],
+      ['subject', 'x'.repeat(501)],
+      ['description', ['x']],
+      ['priority', odd],
+      ['channel', odd],
+      ['ticketType', 'other'],
+      ['departmentId', odd],
+      ['departmentId', 999],
+    ])('refuses a new ticket with the %s %j', async (field, value) => {
+      const before = await source.getRepository(Ticket).count();
+      const res = await post('', { ...valid, [field]: value });
+      expect(res.status).toBe(422);
+      expect(Object.keys((await res.json()).errors)).toEqual([field]);
+      expect(await source.getRepository(Ticket).count()).toBe(before);
+    });
+
+    it('refuses a reply that is not text', async () => {
+      for (const body of [odd, ['x'], 5, null, ' ']) {
+        expect((await post(`/${ticket.id}/replies`, { body })).status).toBe(422);
+      }
+    });
+
+    it('leaves the fields of staff to staff', async () => {
+      const res = await post('', { ...valid, priority: 'high', assigneeId: AGENT, tagIds: [1] });
+      expect(res.status).toBe(201);
+      const { id } = await res.json();
+      const stored = await source
+        .getRepository(Ticket)
+        .findOneOrFail({ where: { id }, relations: { tags: true } });
+      expect(stored).toMatchObject({
+        priority: 'high',
+        channel: 'web',
+        assigneeId: null,
+        tags: [],
+      });
+    });
+  });
+
   describe('satisfaction ratings', () => {
     it("refuses a rating on another customer's ticket", async () => {
       const res = await call(

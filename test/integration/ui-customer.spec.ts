@@ -250,6 +250,14 @@ describe('customer screens (ui.enabled)', () => {
       });
       expect(next.props.errors).toEqual({ subject: 'The subject field is required.' });
     });
+
+    it('refuses a department that is not a number', async () => {
+      const res = await inertiaFetch(base, '/escalated', {
+        ...asCustomer,
+        body: { subject: 'x', description: 'x', department_id: { toString: 1 } },
+      });
+      expect(res.status).toBe(303);
+    });
   });
 
   describe('Escalated/Customer/Show', () => {
