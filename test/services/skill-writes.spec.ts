@@ -1,6 +1,7 @@
 import { DataSource } from 'typeorm';
 import * as entities from '../../src/entities';
 import { AgentProfile, AgentSkill, Department, Skill, Tag } from '../../src/entities';
+import { inTransaction } from '../../src/services/transaction';
 import { SkillService } from '../../src/services/skill.service';
 
 jest.setTimeout(60000);
@@ -61,6 +62,24 @@ describe('SkillService writes', () => {
 
     await expect(service.delete(skill.id)).rejects.toThrow();
     expect((await stored())[0].agentSkills).toHaveLength(1);
+  });
+
+  it('does not keep a change that another transaction takes back', async () => {
+    const skill = await service.create(billing);
+    let undo!: () => void;
+    const gate = new Promise<void>((resolve) => (undo = resolve));
+    const other = inTransaction(source.manager, async (manager) => {
+      await manager.update(Skill, skill.id, { name: 'Draft name' });
+      await gate;
+      throw new Error('taken back');
+    });
+    while ((await stored())[0].name !== 'Draft name') await new Promise((r) => setTimeout(r, 1));
+
+    const update = service.update(skill.id, { agents: [{ userId: 8, proficiency: 2 }] });
+    setTimeout(undo, 50);
+    await expect(other).rejects.toThrow('taken back');
+    await update;
+    expect((await stored())[0].name).toBe('Billing');
   });
 
   it('saves an agent sent twice once, with the last proficiency', async () => {
