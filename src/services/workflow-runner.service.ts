@@ -11,10 +11,17 @@ import { aliasesOf, canonicalEvent } from '../events/event-names';
 import { WorkflowExecutorService, type WorkflowAction } from './workflow-executor.service';
 
 /**
- * The workflows that ran, per ticket, since the event that started the first of them. What
- * a workflow changes sends events too: the listeners of those events run in this context.
+ * What follows from one event. What a workflow changes sends events too: the listeners of
+ * those events run in this context.
  */
-const chain = new AsyncLocalStorage<Set<string>>();
+interface Chain {
+  /** The workflows that ran, per ticket. */
+  ran: Set<string>;
+  /** Events that wait for the workflows of the one before. */
+  waiting: Array<[event: string, ticket: Ticket]>;
+  running: boolean;
+}
+const chain = new AsyncLocalStorage<Chain>();
 
 /**
  * Orchestrates evaluation + execution of Workflows for a given trigger
@@ -27,7 +34,8 @@ const chain = new AsyncLocalStorage<Set<string>>();
  * rest — the failure is stamped on its log row.
  *
  * A workflow can start others with what it changes, but each runs once for a ticket
- * in such a chain, so workflows that undo each other come to an end.
+ * in such a chain, so workflows that undo each other come to an end. The workflows of
+ * one event finish before those of the next start, which keeps them in order.
  */
 @Injectable()
 export class WorkflowRunnerService {
@@ -42,11 +50,21 @@ export class WorkflowRunnerService {
     @Optional() private readonly access?: TicketAccess,
   ) {}
 
+  /** For an event of a running workflow this returns at once: waiting here could block it. */
   async runForEvent(event: string, ticket: Ticket): Promise<void> {
-    const ran = chain.getStore();
-    if (ran) return this.run(event, ticket, ran);
-    const started = new Set<string>();
-    return chain.run(started, () => this.run(event, ticket, started));
+    const current = chain.getStore() ?? { ran: new Set(), waiting: [], running: false };
+    current.waiting.push([event, ticket]);
+    if (!current.running) await chain.run(current, () => this.runWaiting(current));
+  }
+
+  private async runWaiting(current: Chain): Promise<void> {
+    current.running = true;
+    const errors: unknown[] = [];
+    for (let next = current.waiting.shift(); next; next = current.waiting.shift()) {
+      await this.run(...next, current.ran).catch((error) => errors.push(error));
+    }
+    current.running = false;
+    if (errors.length) throw errors[0];
   }
 
   private async run(event: string, ticket: Ticket, ran: Set<string>): Promise<void> {

@@ -48,6 +48,22 @@ describe('WorkflowRunnerService', () => {
     });
   });
 
+  it('goes on with the events of a workflow when reading the workflows of one fails', async () => {
+    const wf = buildWorkflow({ triggerEvent: 'ticket.created', conditions: {}, actions: [] });
+    workflowRepo.find
+      .mockResolvedValueOnce([wf])
+      .mockRejectedValueOnce(new Error('down'))
+      .mockResolvedValue([]);
+    const ticket = buildTicket() as unknown as Ticket;
+    executor.execute.mockImplementation(async () => {
+      await runner.runForEvent('ticket.updated', ticket);
+      await runner.runForEvent('ticket.closed', ticket);
+      expect(workflowRepo.find).toHaveBeenCalledTimes(1);
+    });
+    await expect(runner.runForEvent('ticket.created', ticket)).rejects.toThrow('down');
+    expect(workflowRepo.find).toHaveBeenCalledTimes(3);
+  });
+
   it('executes actions when conditions match', async () => {
     const wf = buildWorkflow({
       triggerEvent: 'ticket.created',

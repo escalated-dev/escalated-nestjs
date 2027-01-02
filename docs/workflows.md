@@ -82,7 +82,8 @@ The shared event vocabulary: `ticket.created`, `ticket.updated`,
 `chat.assigned`, `chat.transferred`, `chat.message`, `chat.ended`.
 
 What a workflow changes sends these events too, so one workflow can start another.
-In such a chain each workflow runs once for a ticket.
+In such a chain each workflow runs once for a ticket, and the workflows of one
+event finish before those of the next start.
 
 ## Conditions
 
