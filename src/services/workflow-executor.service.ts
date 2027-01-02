@@ -22,7 +22,7 @@ import {
   TicketTagRemovedEvent,
 } from '../events/escalated.events';
 import { lifecycleEvent } from '../events/ticket-lifecycle';
-import { WorkflowEngineService } from './workflow-engine.service';
+import { WorkflowEngineService, ticketConditionMap } from './workflow-engine.service';
 import { isStoredUserId, UserId } from '../config/user-id-column';
 
 export interface WorkflowAction {
@@ -271,19 +271,16 @@ export class WorkflowExecutorService {
 
   /**
    * `{{field}}` placeholders replaced with the ticket's values, as the actions before
-   * left them. Unknown ones stay as they are, so the reader can see the gap.
+   * left them, under the names that conditions use. Unknown ones stay as they are, so the
+   * reader can see the gap.
    */
   private async interpolate(ticket: Ticket, template: string): Promise<string> {
-    const ticketMap: Record<string, string> = {};
-    const stored = await this.ticketRepo.findOne({ where: { id: ticket.id } });
-    const raw = { ...ticket, ...stored } as unknown as Record<string, unknown>;
-    for (const key of Object.keys(raw)) {
-      const v = raw[key];
-      if (v === null || v === undefined) continue;
-      if (typeof v === 'object') continue;
-      ticketMap[key] = String(v);
-    }
-    return this.engine.interpolateVariables(template, ticketMap);
+    const stored = await this.ticketRepo.findOne({
+      where: { id: ticket.id },
+      relations: { status: true, tags: true },
+    });
+    const fields = ticketConditionMap({ ...ticket, ...stored } as Ticket);
+    return this.engine.interpolateVariables(template, fields);
   }
 
   /**

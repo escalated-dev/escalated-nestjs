@@ -1,5 +1,6 @@
 import { accountIdentity } from '../config/ticket-access';
 import { Injectable } from '@nestjs/common';
+import type { Ticket } from '../entities/ticket.entity';
 import { WORKFLOW_TRIGGERS } from '../events/workflow-triggers';
 
 export const OPERATORS = [
@@ -55,6 +56,50 @@ export const CONDITION_FIELDS = [
 /** A ticket flattened for the engine: scalars as strings, `tags` as a list of names. */
 export type ConditionMap = Record<string, string | string[]>;
 
+/** The contract's field names, and the ticket properties that hold them. */
+const FIELD_ALIASES: Record<string, string> = {
+  ticket_type: 'ticketType',
+  account_type: 'accountType',
+  account_id: 'accountId',
+  department_id: 'departmentId',
+  assigned_to: 'assigneeId',
+};
+
+/**
+ * Flattens a ticket into the map that conditions and `{{field}}` placeholders read: scalar
+ * columns as strings (camelCase, with the contract's snake_case fields
+ * aliased by the engine), plus `status` (the status slug), `assigned_to`,
+ * `tags` (tag names and slugs) and `hours_since_created`/`_updated`.
+ */
+export function ticketConditionMap(ticket: Ticket): ConditionMap {
+  const map: ConditionMap = {};
+  const source = ticket as unknown as Record<string, unknown>;
+  for (const key of Object.keys(source)) {
+    const val = source[key];
+    if (val === null || val === undefined) {
+      map[key] = '';
+    } else if (val instanceof Date) {
+      map[key] = val.toISOString();
+    } else if (typeof val === 'object') {
+      // Relations are mapped below.
+      continue;
+    } else {
+      map[key] = String(val);
+    }
+  }
+  const status = ticket.status as { slug?: string } | undefined;
+  map.status = status?.slug ?? '';
+  map.assigned_to = ticket.assigneeId == null ? '' : String(ticket.assigneeId);
+  const tags = Array.isArray(ticket.tags) ? ticket.tags : [];
+  map.tags = [...new Set(tags.flatMap((tag) => [tag.name, tag.slug].filter(Boolean) as string[]))];
+  const now = Date.now();
+  const hoursSince = (value: unknown) =>
+    value ? String(Math.floor((now - new Date(value as string).getTime()) / 3600000)) : '';
+  map.hours_since_created = hoursSince(ticket.createdAt);
+  map.hours_since_updated = hoursSince(ticket.updatedAt);
+  return map;
+}
+
 interface Condition {
   field: string;
   operator: string;
@@ -76,13 +121,6 @@ export class WorkflowEngineService {
   }
 
   evalSingle(c: Condition, ticket: ConditionMap): boolean {
-    const aliases: Record<string, string> = {
-      ticket_type: 'ticketType',
-      account_type: 'accountType',
-      account_id: 'accountId',
-      department_id: 'departmentId',
-      assigned_to: 'assigneeId',
-    };
     if (c.field === 'account') {
       const actual = accountIdentity({
         type: ticket.accountType ?? ticket.account_type,
@@ -95,7 +133,7 @@ export class WorkflowEngineService {
       const equal = !!actual && actual.type === expected.type && actual.id === expected.id;
       return c.operator === 'equals' ? equal : !equal;
     }
-    const actual = ticket[c.field] ?? ticket[aliases[c.field]] ?? '';
+    const actual = ticket[c.field] ?? ticket[FIELD_ALIASES[c.field]] ?? '';
     if (Array.isArray(actual)) return this.applyListOperator(c.operator, actual, c.value);
     return this.applyOperator(c.operator, actual, String(c.value ?? ''));
   }
@@ -159,7 +197,7 @@ export class WorkflowEngineService {
 
   interpolateVariables(text: string, ticket: Record<string, string | string[]>): string {
     return text.replace(/\{\{(\w+)\}\}/g, (match, varName) => {
-      const value = ticket[varName];
+      const value = ticket[varName] ?? ticket[FIELD_ALIASES[varName]];
       if (value === undefined) return match;
       return Array.isArray(value) ? value.join(', ') : value;
     });

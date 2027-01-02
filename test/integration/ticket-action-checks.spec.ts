@@ -287,11 +287,21 @@ describe('checks on ticket actions', () => {
 
   it('fills a workflow note with what the actions before it changed', async () => {
     const target = await ticket();
+    const department = await source
+      .getRepository(Department)
+      .save({ name: 'Notes', slug: 'notes' });
+    await source.getRepository(Tag).save({ name: 'Noted', slug: 'noted' });
     await app.get(WorkflowExecutorService, { strict: false }).execute(target, [
       { type: 'assign_agent', value: String(COLLEAGUE) },
       { type: 'change_status', value: 'closed' },
       { type: 'add_note', value: '{{assigneeId}} {{statusId}}' },
       { type: 'insert_canned_reply', value: 'Agent {{assigneeId}}' },
+      { type: 'set_department', value: String(department.id) },
+      { type: 'add_tag', value: 'Noted' },
+      {
+        type: 'add_note',
+        value: '{{status}} {{assigned_to}} {{department_id}} {{tags}} {{ticket_type}} {{other}}',
+      },
     ]);
     const { statusId } = await fresh(target.id);
     expect(statusId).not.toBe(open.id);
@@ -299,6 +309,7 @@ describe('checks on ticket actions', () => {
     expect(written.map((reply) => reply.body)).toEqual([
       `${COLLEAGUE} ${statusId}`,
       `Agent ${COLLEAGUE}`,
+      `closed ${COLLEAGUE} ${department.id} Noted, noted question {{other}}`,
     ]);
   });
 
