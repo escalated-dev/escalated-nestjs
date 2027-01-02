@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With `ESCALATED_USER_KEY_TYPE=bigint` on better-sqlite3, a ticket whose assignee ID is above 2^53 can be changed and reassigned. It answered 409.
 - A workflow carries out all its actions, and its log is completed, also when it moves the ticket to a department that the agent who started it cannot see.
 - A workflow that moves a ticket to another department unassigns an agent who may not have the ticket there, as every other move does.
-- The `add_note` action of a workflow fills its `{{field}}` placeholders, as documented. It wrote them as they are. Notes and canned replies show the values that earlier actions of the workflow set, and also take the field names that conditions use, such as `{{status}}` and `{{assigned_to}}`.
+- The `add_note` action of a workflow fills its `{{field}}` placeholders, as documented. It wrote them as they are. Notes and canned replies show the values that earlier actions of the workflow set, and also take the field names that conditions use, such as `{{status}}` and `{{assigned_to}}`. One that is empty after that is skipped.
 - The SAML and JWT sign-in routes answer 403 to a response or token that is not text. They answered 500.
 - Ticket and knowledge base lists and searches ignore a page, search or category in the address that is not usable. They answered 500.
 - The customer ticket API answers 422 with the field name for a field that is missing, too long, of the wrong type or not one of the choices, also without a `ValidationPipe` in the host application. It answered 500 or stored the value.

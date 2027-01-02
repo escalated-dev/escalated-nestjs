@@ -259,8 +259,8 @@ export class WorkflowExecutorService {
   }
 
   private async addNote(ticket: Ticket, template: string): Promise<void | false> {
-    if (!template) return false;
     const body = await this.interpolate(ticket, template);
+    if (!body.trim()) return false;
     await this.replyRepo.save({
       ticketId: ticket.id,
       userId: 0,
@@ -290,8 +290,8 @@ export class WorkflowExecutorService {
    * placeholders.
    */
   private async insertCannedReply(ticket: Ticket, template: string): Promise<void | false> {
-    if (!template) return false;
     const body = await this.interpolate(ticket, template);
+    if (!body.trim()) return false;
     await this.replyRepo.save({
       ticketId: ticket.id,
       userId: 0,

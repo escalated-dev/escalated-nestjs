@@ -106,3 +106,4 @@ Conditions stored as a flat list are read as `all`.
 `assign_agent` (host user id; skipped when that user may not have the ticket), `add_note` (body; `{{field}}` placeholders),
 `insert_canned_reply` (body, with the same placeholders), `add_follower` (host user id).
 Placeholders take the condition fields above except `account`, such as `{{status}}`.
+A note or reply that is empty once they are filled in is skipped.
