@@ -8,6 +8,7 @@ import { ChatSessionService } from '../../src/services/chat-session.service';
 import { MacroService } from '../../src/services/macro.service';
 import { AutomationService } from '../../src/services/automation.service';
 import { WorkflowExecutorService } from '../../src/services/workflow-executor.service';
+import { WorkflowRunnerService } from '../../src/services/workflow-runner.service';
 import { TicketService } from '../../src/services/ticket.service';
 import { TicketSubjectService } from '../../src/services/ticket-subject.service';
 import { EscalationService } from '../../src/services/escalation.service';
@@ -27,6 +28,8 @@ import {
   SlaPolicy,
   ChatSession,
   Macro,
+  Workflow,
+  WorkflowLog,
 } from '../../src/entities';
 
 jest.setTimeout(60000);
@@ -425,6 +428,38 @@ describe('configurable ticket access over HTTP', () => {
         departmentId: hidden.departmentId,
         assigneeId: null,
       });
+    });
+
+    it('completes the log of a workflow that moves a ticket out of sight', async () => {
+      const actor = await access.resolveUser(OWN_AGENT);
+      const workflows = source.getRepository(Workflow);
+      const move = { type: 'set_department', value: String(hidden.departmentId) };
+      for (const [actions, errorMessage] of [
+        [[move], null],
+        [[move, { type: 'nonsense' }], 'Unknown workflow action: nonsense'],
+      ] as const) {
+        const target = await inOwn();
+        const workflow = await workflows.save({
+          name: 'Move',
+          triggerEvent: 'ticket.updated',
+          conditions: {},
+          actions,
+        } as any);
+        try {
+          await access.withActor(actor, () =>
+            app.get(WorkflowRunnerService, { strict: false }).runForEvent('ticket.updated', target),
+          );
+        } finally {
+          await workflows.update(workflow.id, { isActive: false });
+        }
+        expect((await fresh(target.id)).departmentId).toBe(hidden.departmentId);
+        const log = await source
+          .getRepository(WorkflowLog)
+          .findOneByOrFail({ workflow: { id: workflow.id }, ticket: { id: target.id } });
+        await source.getRepository(WorkflowLog).delete(log.id);
+        expect(log).toMatchObject({ actionsExecutedRaw: [move], errorMessage });
+        expect(log.completedAt).not.toBeNull();
+      }
     });
 
     it('announces nothing for an assignee who stays, whatever the type of the id', async () => {

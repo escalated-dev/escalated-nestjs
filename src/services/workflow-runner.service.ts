@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
+import { TicketAccess } from '../config/ticket-access';
 import { Workflow } from '../entities/workflow.entity';
 import { WorkflowLog } from '../entities/workflow-log.entity';
 import { Ticket } from '../entities/ticket.entity';
@@ -38,6 +39,7 @@ export class WorkflowRunnerService {
     private readonly engine: WorkflowEngineService,
     private readonly executor: WorkflowExecutorService,
     @Optional() @InjectRepository(Ticket) private readonly ticketRepo?: Repository<Ticket>,
+    @Optional() private readonly access?: TicketAccess,
   ) {}
 
   async runForEvent(event: string, ticket: Ticket): Promise<void> {
@@ -86,23 +88,27 @@ export class WorkflowRunnerService {
         const actionsExecutedRaw = executed as unknown as Array<Record<string, any>>;
         try {
           await this.executor.execute(current, wf.actions as unknown as WorkflowAction[], executed);
-          await this.logRepo.update(
-            { id: (log as WorkflowLog).id },
-            { actionsExecutedRaw, completedAt: new Date() },
-          );
+          await this.finish(log, { actionsExecutedRaw });
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           this.logger.error(
             `Workflow #${wf.id} (${wf.name}) failed on ticket #${ticket.id}: ${msg}`,
           );
-          await this.logRepo.update(
-            { id: (log as WorkflowLog).id },
-            { actionsExecutedRaw, errorMessage: msg, completedAt: new Date() },
-          );
+          await this.finish(log, { actionsExecutedRaw, errorMessage: msg });
         }
         if (wf.stopOnMatch) break;
       }
     }
+  }
+
+  /**
+   * Completes a log row, also when the workflow moved the ticket out of sight of the
+   * agent whose change started it.
+   */
+  private async finish(log: Pick<WorkflowLog, 'id'>, result: Partial<WorkflowLog>): Promise<void> {
+    const write = () =>
+      this.logRepo.update({ id: log.id }, { ...result, completedAt: new Date() } as object);
+    await (this.access ? this.access.withActor(null, write) : write());
   }
 
   /**
