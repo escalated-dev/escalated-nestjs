@@ -4,6 +4,7 @@ import {
   Injectable,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { MAX_TEXT, isTooLong, lengthLimit } from '../config/request-fields';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { In, Not, Repository } from 'typeorm';
@@ -32,7 +33,6 @@ const PRIORITY_LABELS: Record<string, string> = {
   urgent: 'Urgent',
   critical: 'Critical',
 };
-const MAX_TEXT = 65535;
 
 type Errors = Record<string, string[]>;
 
@@ -52,8 +52,10 @@ function text(errors: Errors, body: any, field: string, max: number): string {
     errors[field] = [`The ${field.replace(/_/g, ' ')} field is required.`];
     return '';
   }
-  if (value.length > max) {
-    errors[field] = [`The ${field.replace(/_/g, ' ')} may not be greater than ${max} characters.`];
+  if (isTooLong(value, max)) {
+    errors[field] = [
+      `The ${field.replace(/_/g, ' ')} may not be greater than ${lengthLimit(max)}.`,
+    ];
   }
   return value.trim();
 }
