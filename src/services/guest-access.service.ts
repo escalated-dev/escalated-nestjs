@@ -8,7 +8,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { InjectThrottlerStorage, type ThrottlerStorage } from '@nestjs/throttler';
+import type { ThrottlerStorage } from '@nestjs/throttler';
 import { IsNull, LessThan, Repository } from 'typeorm';
 import {
   createCipheriv,
@@ -20,7 +20,11 @@ import {
   randomUUID,
   timingSafeEqual,
 } from 'crypto';
-import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
+import {
+  ESCALATED_OPTIONS,
+  ESCALATED_THROTTLER_STORAGE,
+  type EscalatedModuleOptions,
+} from '../config/escalated.config';
 import { GuestVerification } from '../entities/guest-verification.entity';
 import { Ticket } from '../entities/ticket.entity';
 import { Contact } from '../entities/contact.entity';
@@ -97,7 +101,7 @@ export class GuestAccessService {
     @InjectRepository(Ticket) private readonly tickets: Repository<Ticket>,
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
     @Inject(ESCALATED_OPTIONS) private readonly options: EscalatedModuleOptions,
-    @InjectThrottlerStorage() private readonly throttler: ThrottlerStorage,
+    @Inject(ESCALATED_THROTTLER_STORAGE) private readonly throttler: ThrottlerStorage,
     @Optional() private readonly email?: EmailService,
   ) {}
 

@@ -19,12 +19,13 @@ import {
 } from './config/ticket-access';
 import { ScheduleModule } from '@nestjs/schedule';
 import { EventEmitterModule } from '@nestjs/event-emitter';
-import { ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerStorageService } from '@nestjs/throttler';
 import { MailerModule } from '@nestjs-modules/mailer';
 
 import {
   EscalatedModuleOptions,
   ESCALATED_OPTIONS,
+  ESCALATED_THROTTLER_STORAGE,
   defaultOptions,
 } from './config/escalated.config';
 import { escalatedRepositoryProviders } from './config/connection';
@@ -613,7 +614,6 @@ export class EscalatedModule implements NestModule {
         // name is dot-delimited and contains no `*`, so exact-name listeners
         // still match only their own event.
         EventEmitterModule.forRoot({ wildcard: true, delimiter: '.' }),
-        ThrottlerModule.forRoot([{ ttl: 60000, limit: 100 }]),
         EscalatedI18nModule.forRoot({
           fallbackLanguage: mergedOptions.fallbackLanguage,
           hostOverridesPath: mergedOptions.i18nOverridesPath,
@@ -634,6 +634,9 @@ export class EscalatedModule implements NestModule {
       controllers: mounted.controllers,
       providers: [
         optionsProvider,
+        // Not ThrottlerModule: that one is global, so its limits and counters could
+        // take the place of the host's own.
+        { provide: ESCALATED_THROTTLER_STORAGE, useClass: ThrottlerStorageService },
         { provide: ESCALATED_EMBEDDED_CONTROLLERS, useValue: mounted.embedded },
         EscalatedAdminNavigation,
         {
@@ -689,6 +692,8 @@ export class EscalatedModule implements NestModule {
         SchedulerHeartbeatService,
         ...services,
         optionsProvider,
+        // For the exported guards that count, when a host puts one on its own route.
+        ESCALATED_THROTTLER_STORAGE,
         ticketActionRegistryProvider,
         EscalatedAdminNavigation,
         TypeOrmModule,

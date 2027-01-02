@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { Skill } from '../entities/skill.entity';
 import { AgentSkill } from '../entities/agent-skill.entity';
 import { Tag } from '../entities/tag.entity';
@@ -10,6 +10,7 @@ import { CreateSkillDto } from '../dto/admin/create-skill.dto';
 import { UpdateSkillDto } from '../dto/admin/update-skill.dto';
 import { AgentSkillEntryDto } from '../dto/admin/agent-skill.dto';
 import { UserId } from '../config/user-id-column';
+import { inTransaction } from './transaction';
 
 export interface SkillListItem {
   id: number;
@@ -181,8 +182,11 @@ export class SkillService {
     skill.routingTags = await this.resolveTags(dto.routingTagIds);
     skill.routingDepartments = await this.resolveDepartments(dto.routingDepartmentIds);
 
-    const saved = await this.skillRepo.save(skill);
-    await this.syncAgents(saved.id, dto.agents ?? []);
+    const saved = await inTransaction(this.skillRepo.manager, async (manager) => {
+      const created = await manager.withRepository(this.skillRepo).save(skill);
+      await this.syncAgents(manager, created.id, dto.agents ?? []);
+      return created;
+    });
 
     return this.skillRepo.findOne({
       where: { id: saved.id },
@@ -208,11 +212,10 @@ export class SkillService {
       skill.routingDepartments = await this.resolveDepartments(dto.routingDepartmentIds);
     }
 
-    await this.skillRepo.save(skill);
-
-    if (dto.agents !== undefined) {
-      await this.syncAgents(id, dto.agents);
-    }
+    await inTransaction(this.skillRepo.manager, async (manager) => {
+      await manager.withRepository(this.skillRepo).save(skill);
+      if (dto.agents !== undefined) await this.syncAgents(manager, id, dto.agents);
+    });
 
     return this.skillRepo.findOne({
       where: { id },
@@ -222,8 +225,10 @@ export class SkillService {
 
   async delete(id: number): Promise<void> {
     const skill = await this.findById(id);
-    await this.agentSkillRepo.delete({ skillId: id });
-    await this.skillRepo.remove(skill);
+    await inTransaction(this.skillRepo.manager, async (manager) => {
+      await manager.withRepository(this.agentSkillRepo).delete({ skillId: id });
+      await manager.withRepository(this.skillRepo).remove(skill);
+    });
   }
 
   private async resolveTags(ids?: number[]): Promise<Tag[]> {
@@ -236,18 +241,25 @@ export class SkillService {
     return this.departmentRepo.findBy({ id: In(ids) });
   }
 
-  private async syncAgents(skillId: number, agents: AgentSkillEntryDto[]): Promise<void> {
-    await this.agentSkillRepo.delete({ skillId });
+  /** Replaces the skill's agents. The last entry for an agent counts. */
+  private async syncAgents(
+    manager: EntityManager,
+    skillId: number,
+    agents: AgentSkillEntryDto[],
+  ): Promise<void> {
+    const agentSkills = manager.withRepository(this.agentSkillRepo);
+    await agentSkills.delete({ skillId });
     if (!agents.length) return;
 
-    const rows = agents.map((agent) =>
-      this.agentSkillRepo.create({
+    const byUser = new Map(agents.map((agent) => [String(agent.userId), agent]));
+    const rows = [...byUser.values()].map((agent) =>
+      agentSkills.create({
         skillId,
         userId: agent.userId,
         proficiency: agent.proficiency,
       }),
     );
-    await this.agentSkillRepo.save(rows);
+    await agentSkills.save(rows);
   }
 
   private slugify(name: string): string {
