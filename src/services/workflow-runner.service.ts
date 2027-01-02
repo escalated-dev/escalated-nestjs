@@ -50,23 +50,20 @@ export class WorkflowRunnerService {
         ticket: { id: ticket.id },
         triggerEvent,
         conditionsMatched: matched,
-        actionsExecutedRaw: matched ? (wf.actions as Array<Record<string, unknown>>) : [],
+        // Filled once the actions have run.
+        actionsExecutedRaw: [],
         startedAt,
       });
 
       if (matched) {
+        // Without the actions that were skipped or not reached.
+        const executed: WorkflowAction[] = [];
+        const actionsExecutedRaw = executed as unknown as Array<Record<string, any>>;
         try {
-          const executed = await this.executor.execute(
-            current,
-            wf.actions as unknown as WorkflowAction[],
-          );
+          await this.executor.execute(current, wf.actions as unknown as WorkflowAction[], executed);
           await this.logRepo.update(
             { id: (log as WorkflowLog).id },
-            {
-              // Without the actions that were skipped.
-              actionsExecutedRaw: executed as unknown as Array<Record<string, any>>,
-              completedAt: new Date(),
-            },
+            { actionsExecutedRaw, completedAt: new Date() },
           );
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
@@ -75,7 +72,7 @@ export class WorkflowRunnerService {
           );
           await this.logRepo.update(
             { id: (log as WorkflowLog).id },
-            { errorMessage: msg, completedAt: new Date() },
+            { actionsExecutedRaw, errorMessage: msg, completedAt: new Date() },
           );
         }
         if (wf.stopOnMatch) break;
