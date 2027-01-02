@@ -1,8 +1,8 @@
 import { UnprocessableEntityException } from '@nestjs/common';
+import { MAX_TEXT, isTooLong, lengthLimit } from '../../config/request-fields';
 import type { CreateTicketDto } from '../../dto/create-ticket.dto';
 import { sanitizeWidgetMetadata } from '../../services/widget-metadata';
 
-const MAX_TEXT = 65535;
 const CHOICES: Record<string, string[]> = {
   priority: ['low', 'medium', 'high', 'urgent'],
   channel: ['web', 'email', 'api', 'widget'],
@@ -19,8 +19,8 @@ export function customerText(body: any, field: string, max = MAX_TEXT): string {
   if (typeof value !== 'string' || !value.trim()) {
     return refuse(field, `The ${field} field is required.`);
   }
-  if (value.length > max) {
-    return refuse(field, `The ${field} may not be longer than ${max} characters.`);
+  if (isTooLong(value, max)) {
+    return refuse(field, `The ${field} may not be longer than ${lengthLimit(max)}.`);
   }
   return value;
 }

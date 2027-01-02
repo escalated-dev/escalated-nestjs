@@ -15,7 +15,7 @@ import {
 import { isSolvedStatus, pickDefaultStatus } from '../../entities/status-category';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { numberField } from '../../config/request-fields';
+import { MAX_TEXT, isTooLong, lengthLimit, numberField } from '../../config/request-fields';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../../config/escalated.config';
 import { requireUserId } from '../../config/request-user';
 import type { UserId } from '../../config/user-id-column';
@@ -55,14 +55,14 @@ export function assertRequester(ticket: Ticket, userId: UserId): void {
   }
 }
 
-function requiredText(body: any, key: string, label: string, max = 65535): string {
+function requiredText(body: any, key: string, label: string, max = MAX_TEXT): string {
   const value = body?.[key];
   if (typeof value !== 'string' || !value.trim()) {
     throw new UiValidationException({ [key]: `The ${label} field is required.` });
   }
-  if (value.length > max) {
+  if (isTooLong(value, max)) {
     throw new UiValidationException({
-      [key]: `The ${label} may not be greater than ${max} characters.`,
+      [key]: `The ${label} may not be greater than ${lengthLimit(max)}.`,
     });
   }
   return value;

@@ -1,5 +1,5 @@
 import { NotFoundException, UnprocessableEntityException } from '@nestjs/common';
-import { numberField } from '../../config/request-fields';
+import { MAX_TEXT, isTooLong, lengthLimit, numberField } from '../../config/request-fields';
 import { DepartmentService } from '../../services/department.service';
 
 /**
@@ -13,7 +13,6 @@ export function widgetValidationError(
 }
 
 const TICKET_PRIORITIES = ['low', 'medium', 'high', 'urgent', 'critical'];
-const MAX_TEXT = 65535;
 
 /** A text field of a widget form: what was sent, or undefined when it was left empty. */
 function widgetText(body: any, field: string, max: number): string | undefined {
@@ -22,8 +21,8 @@ function widgetText(body: any, field: string, max: number): string | undefined {
   if (typeof value !== 'string') {
     throw widgetValidationError(field, `The ${field} must be text.`);
   }
-  if (value.length > max) {
-    throw widgetValidationError(field, `The ${field} may not be longer than ${max} characters.`);
+  if (isTooLong(value, max)) {
+    throw widgetValidationError(field, `The ${field} may not be longer than ${lengthLimit(max)}.`);
   }
   return value;
 }

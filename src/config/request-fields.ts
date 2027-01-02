@@ -33,3 +33,16 @@ export function idFilter(value: unknown): number {
 export function optionalText(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value : undefined;
 }
+
+/** What a `text` column holds on MySQL and MariaDB, in bytes. Other limits are in characters. */
+export const MAX_TEXT = 65535;
+
+/** Whether the text exceeds a column: `MAX_TEXT` in bytes, a smaller limit in characters. */
+export function isTooLong(value: string, max: number): boolean {
+  return (max === MAX_TEXT ? Buffer.byteLength(value) : [...value].length) > max;
+}
+
+/** The limit as an error message names it. */
+export function lengthLimit(max: number): string {
+  return `${max} ${max === MAX_TEXT ? 'bytes' : 'characters'}`;
+}
