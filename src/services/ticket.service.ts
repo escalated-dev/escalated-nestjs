@@ -19,12 +19,7 @@ import {
 } from '../config/ticket-access';
 import { SlaService } from './sla.service';
 import { pageNumber, positiveInt } from '../config/request-fields';
-import {
-  comparableUserId,
-  isStoredUserId,
-  userKeyType,
-  type UserId,
-} from '../config/user-id-column';
+import { comparableUserId, isStoredUserId, type UserId } from '../config/user-id-column';
 import { accessFeatureEnabled } from '../access/access-features';
 import { Ticket } from '../entities/ticket.entity';
 import type { InboundRouteResult } from './email/inbound-router.service';
@@ -431,8 +426,7 @@ export class TicketService {
     for (let attempt = 0; attempt < 3; attempt++) {
       const ticket = await this.unscoped(() => this.ticketRepo.findOne({ where: { id } }));
       if (!ticket) return null;
-      const stored = await this.storedAssignee(ticket);
-      if (stored !== null) ticket.assigneeId = stored;
+      await this.withExactAssignee(ticket);
       if (!(await this.canTake(ticket, agentId, undefined, undefined, true))) return null;
       if (ticket.assigneeId != null && isStoredUserId(agentId, String(ticket.assigneeId))) {
         return ticket;
@@ -451,21 +445,23 @@ export class TicketService {
   }
 
   /**
-   * The assignee as stored, when a number cannot hold it: better-sqlite3 rounds a bigint.
-   * Otherwise null.
+   * The ticket with its assignee exactly as stored: better-sqlite3 rounds a bigint that a
+   * number cannot hold.
    */
-  private async storedAssignee({ id }: Ticket): Promise<string | null> {
-    if (userKeyType() !== 'bigint') return null;
-    const type = this.ticketRepo.manager.connection.options.type;
-    const text = /mysql|mariadb/.test(type) ? 'CHAR' : 'VARCHAR(255)';
+  private async withExactAssignee(ticket: Ticket): Promise<Ticket> {
+    // Other databases return such a bigint as text.
+    if (typeof ticket.assigneeId !== 'number' || Number.isSafeInteger(ticket.assigneeId)) {
+      return ticket;
+    }
     const row = await this.unscoped(() =>
       this.ticketRepo
         .createQueryBuilder('ticket')
-        .select(`CAST(ticket.assigneeId AS ${text})`, 'assignee')
-        .where('ticket.id = :id', { id })
+        .select('CAST(ticket.assigneeId AS TEXT)', 'assignee')
+        .where('ticket.id = :id', { id: ticket.id })
         .getRawOne<{ assignee: string | null }>(),
     );
-    return row?.assignee ?? null;
+    if (row?.assignee) ticket.assigneeId = row.assignee;
+    return ticket;
   }
 
   /**
@@ -495,7 +491,7 @@ export class TicketService {
     userId: UserId,
     alongside?: (manager: EntityManager, assigneeId?: UserId | null) => Promise<unknown>,
   ): Promise<Ticket> {
-    const ticket = await this.findById(id);
+    const ticket = await this.withExactAssignee(await this.findById(id));
     const present = String(ticket.assigneeId ?? '');
     const wanted = dto.assigneeId === undefined ? present : String(dto.assigneeId ?? '');
     const moves =
@@ -730,7 +726,7 @@ export class TicketService {
     }
 
     // Every event carries the ticket as written, not the copy read before the change.
-    const fresh = await this.unscoped(() => this.findById(id));
+    const fresh = await this.withExactAssignee(await this.unscoped(() => this.findById(id)));
     for (const build of pending) {
       const event = build(fresh);
       if (event) this.eventEmitter.emit(event[0], event[1]);
