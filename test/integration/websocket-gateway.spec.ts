@@ -5,8 +5,9 @@ import { bootEscalatedModule } from './boot-escalated-module';
 import type { EscalatedModuleOptions } from '../../src/config/escalated.config';
 import { TicketService } from '../../src/services/ticket.service';
 import { ReplyService } from '../../src/services/reply.service';
-import { ChatSession, Contact, Tag, Ticket, TwoFactor } from '../../src/entities';
+import { ChatSession, Contact, Tag, Ticket, TicketStatus, TwoFactor } from '../../src/entities';
 import { EscalatedGateway } from '../../src/gateway/escalated.gateway';
+import { WorkflowExecutorService } from '../../src/services/workflow-executor.service';
 import { SettingsService } from '../../src/services/settings.service';
 import { GuestAccessService } from '../../src/services/guest-access.service';
 
@@ -268,6 +269,22 @@ describe('websocket gateway authentication and scoping', () => {
     expect(staff.slice(-1)[0]!.payload.ticket.assigneeId).toBe(AGENT);
     const staffReply = agent.events.find((e) => e.name === 'ticket:reply')!;
     expect(staffReply.payload.reply.userId).toBe(AGENT);
+  });
+
+  it('tells requesters about a status that a workflow changed', async () => {
+    const own = await newTicket(CUSTOMER, 'Workflow');
+    const done = await source
+      .getRepository(TicketStatus)
+      .save({ name: 'Done', slug: 'done', isClosed: true });
+    const customer = await open({ userId: CUSTOMER });
+    customer.socket.emit('join:ticket', { ticketId: own.id });
+    await settle();
+    await app
+      .get(WorkflowExecutorService, { strict: false })
+      .execute(own, [{ type: 'change_status', value: 'done' }]);
+    await settle();
+    const [update] = customer.events.filter((e) => e.name === 'ticket:updated');
+    expect(update.payload.changes).toMatchObject({ statusId: { new: done.id } });
   });
 
   it('tells requesters about tags', async () => {

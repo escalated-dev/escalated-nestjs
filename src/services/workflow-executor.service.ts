@@ -12,7 +12,6 @@ import { resolveFollowerUserIds } from './follower-recipients';
 import { findStatusBySlugOrId } from './status-lookup';
 import { solvedTimestamps } from '../entities/status-category';
 import { TicketService } from './ticket.service';
-import type { UpdateTicketDto } from '../dto/update-ticket.dto';
 import {
   ESCALATED_EVENTS,
   TicketAssignedEvent,
@@ -100,14 +99,6 @@ export class WorkflowExecutorService {
     }
   }
 
-  /**
-   * The normal path for a change, but without `ticket.updated`: that would start the
-   * workflows on it again, this one included.
-   */
-  private change(ticket: Ticket, dto: UpdateTicketDto): Promise<Ticket> {
-    return this.tickets!.update(ticket.id, dto, 0, undefined, false);
-  }
-
   private async changePriority(ticket: Ticket, priority: string): Promise<void | false> {
     const previous = ticket.priority;
     if (previous === priority) return false;
@@ -126,7 +117,7 @@ export class WorkflowExecutorService {
     if (this.tickets) {
       // Checks the assignee, who may not have the ticket in the new department, and
       // announces the move.
-      const { assigneeId } = await this.change(ticket, { departmentId });
+      const { assigneeId } = await this.tickets.update(ticket.id, { departmentId }, 0);
       Object.assign(ticket, { departmentId, assigneeId: assigneeId ?? null });
       return;
     }
@@ -206,7 +197,11 @@ export class WorkflowExecutorService {
     if (this.tickets) {
       // The normal status-change path: a solved status stamps resolvedAt (which
       // stops SLA), and the status and lifecycle events go out from there.
-      const { resolvedAt, closedAt } = await this.change(ticket, { statusId: status.id });
+      const { resolvedAt, closedAt } = await this.tickets.update(
+        ticket.id,
+        { statusId: status.id },
+        0,
+      );
       Object.assign(ticket, { statusId: status.id, status, resolvedAt, closedAt });
       return;
     }

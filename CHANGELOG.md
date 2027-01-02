@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A status or department change made by a workflow no longer sends `ticket.updated`, which started the workflows on that event again, without end when two of them disagree. `ticket.status_changed` and `ticket.department_changed` are still sent.
+- Workflows that undo each other, such as one that closes a ticket and one that reopens it, no longer go on without end. What a workflow changes can start other workflows, but each runs once for a ticket in such a chain. A department change made by a workflow also sends `ticket.updated`.
 - A workflow that moves a ticket to another department unassigns an agent who may not have the ticket there, as every other move does.
 - The `add_note` action of a workflow fills its `{{field}}` placeholders, as documented. It wrote them as they are. Notes and canned replies show the values that earlier actions of the workflow set.
 - The SAML and JWT sign-in routes answer 403 to a response or token that is not text. They answered 500.
