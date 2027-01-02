@@ -46,7 +46,9 @@ describe('AgentService', () => {
             update: jest.fn().mockResolvedValue({ affected: 1 }),
             remove: jest.fn().mockResolvedValue(mockProfile),
             manager: {
+              transaction: (work: any) => work({ withRepository: (repo: any) => repo }),
               connection: {
+                options: {},
                 createQueryRunner: () => ({
                   manager: { findOne: jest.fn().mockResolvedValue(mockProfile) },
                   release: jest.fn(),

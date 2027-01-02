@@ -13,6 +13,7 @@ import { Skill } from '../entities/skill.entity';
 import { AgentSkill } from '../entities/agent-skill.entity';
 import { Ticket } from '../entities/ticket.entity';
 import { comparableUserId, isStoredUserId, UserId } from '../config/user-id-column';
+import { inTransaction } from './transaction';
 import { exactly, isUniqueViolation, TwoFactorService } from './two-factor.service';
 
 export interface AgentSkillAssignment {
@@ -89,19 +90,19 @@ export class AgentService {
     // Without an ID, so this always inserts and never changes an existing profile.
     const { id: _id, ...values } = withoutTwoFactor(data);
     const profile = this.profileRepo.create(values);
-    const saved = await this.profileRepo.save(profile).catch(async (error) => {
+    // With its capacity record or not at all: without one it is never offered a ticket.
+    const saved = await inTransaction(this.profileRepo.manager, async (manager) => {
+      const created = await manager.withRepository(this.profileRepo).save(profile);
+      await manager
+        .withRepository(this.capacityRepo)
+        .save({ agentProfileId: created.id, maxTickets: 20, currentTickets: 0 });
+      return created;
+    }).catch(async (error) => {
       // It can also come from the departments.
       const exists =
         isUniqueViolation(error) && (await this.hasProfile(data.userId).catch(() => false));
       if (!exists) throw error;
       throw new ConflictException(`User #${data.userId} already has an agent profile`);
-    });
-
-    // Create capacity record
-    await this.capacityRepo.save({
-      agentProfileId: saved.id,
-      maxTickets: 20,
-      currentTickets: 0,
     });
 
     return this.current(saved.id);
@@ -217,13 +218,16 @@ export class AgentService {
 
   async delete(id: number): Promise<void> {
     const profile = await this.findById(id);
-    await this.agentSkillRepo.delete({ userId: profile.userId });
-    await this.profileRepo.remove(profile);
+    await inTransaction(this.profileRepo.manager, async (manager) => {
+      await manager.withRepository(this.agentSkillRepo).delete({ userId: profile.userId });
+      await manager.withRepository(this.profileRepo).remove(profile);
+    });
   }
 
   /**
    * Replace the agent's skill set. Accepts plain skill IDs (uses default
-   * proficiency 3) or `{ skillId, proficiency }` entries.
+   * proficiency 3) or `{ skillId, proficiency }` entries. The last entry for a
+   * skill counts.
    */
   async setSkills(
     agentId: number,
@@ -231,22 +235,19 @@ export class AgentService {
   ): Promise<AgentSkill[]> {
     const profile = await this.findById(agentId);
 
-    const assignments: AgentSkillAssignment[] = skills.map((entry) =>
+    const entries: AgentSkillAssignment[] = skills.map((entry) =>
       typeof entry === 'number' ? { skillId: entry } : entry,
     );
+    const assignments = [...new Map(entries.map((entry) => [entry.skillId, entry])).values()];
 
     // Confirm every referenced skill exists before touching the join table
     const skillIds = assignments.map((a) => a.skillId);
     if (skillIds.length) {
       const found = await this.skillRepo.findBy({ id: In(skillIds) });
-      if (found.length !== new Set(skillIds).size) {
+      if (found.length !== skillIds.length) {
         throw new NotFoundException(`One or more skills not found`);
       }
     }
-
-    await this.agentSkillRepo.delete({ userId: profile.userId });
-
-    if (!assignments.length) return [];
 
     const rows = assignments.map((a) =>
       this.agentSkillRepo.create({
@@ -255,7 +256,11 @@ export class AgentService {
         proficiency: a.proficiency ?? 3,
       }),
     );
-    return this.agentSkillRepo.save(rows);
+    return inTransaction(this.agentSkillRepo.manager, async (manager) => {
+      const agentSkills = manager.withRepository(this.agentSkillRepo);
+      await agentSkills.delete({ userId: profile.userId });
+      return agentSkills.save(rows);
+    });
   }
 
   // Capacity management

@@ -19,13 +19,17 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
-import { InjectThrottlerStorage, type ThrottlerStorage } from '@nestjs/throttler';
+import type { ThrottlerStorage } from '@nestjs/throttler';
 import { InjectRepository } from '@nestjs/typeorm';
 import { LessThan, Repository } from 'typeorm';
 import { inTransaction } from '../services/transaction';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { AccessControlService } from '../access/access-control.service';
-import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../config/escalated.config';
+import {
+  ESCALATED_OPTIONS,
+  ESCALATED_THROTTLER_STORAGE,
+  type EscalatedModuleOptions,
+} from '../config/escalated.config';
 import { comparableUserId, type UserId } from '../config/user-id-column';
 import { AgentProfile, ApiToken, ExtensionCode } from '../entities';
 import { EscalatedAgentGuard } from '../guards/escalated-route.guard';
@@ -256,7 +260,7 @@ export class ExtensionApiController {
   constructor(
     @InjectRepository(ExtensionCode) private readonly codes: Repository<ExtensionCode>,
     @InjectRepository(ApiToken) private readonly tokens: Repository<ApiToken>,
-    @InjectThrottlerStorage() private readonly storage: ThrottlerStorage,
+    @Inject(ESCALATED_THROTTLER_STORAGE) private readonly storage: ThrottlerStorage,
     @Inject(ESCALATED_OPTIONS) private readonly options: EscalatedModuleOptions,
   ) {}
 

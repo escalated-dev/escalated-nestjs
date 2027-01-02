@@ -792,6 +792,12 @@ export interface SsoHostUser {
 
 export const ESCALATED_OPTIONS = 'ESCALATED_OPTIONS';
 
+/**
+ * Where the package's own rate limits count when the options name no storage. A
+ * token of its own, so it is never the host's `ThrottlerStorage`.
+ */
+export const ESCALATED_THROTTLER_STORAGE = 'ESCALATED_THROTTLER_STORAGE';
+
 export const defaultOptions: EscalatedModuleOptions = {
   routePrefix: 'escalated',
   enableWebsockets: false,

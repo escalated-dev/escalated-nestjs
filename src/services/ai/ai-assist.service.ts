@@ -1,8 +1,12 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { InjectThrottlerStorage, type ThrottlerStorage } from '@nestjs/throttler';
+import type { ThrottlerStorage } from '@nestjs/throttler';
 import { Repository } from 'typeorm';
-import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../../config/escalated.config';
+import {
+  ESCALATED_OPTIONS,
+  ESCALATED_THROTTLER_STORAGE,
+  type EscalatedModuleOptions,
+} from '../../config/escalated.config';
 import type { UserId } from '../../config/user-id-column';
 import { AiConnection } from '../../entities/ai-connection.entity';
 import { AiRequest } from '../../entities/ai-request.entity';
@@ -67,7 +71,7 @@ export class AiAssistService {
     private readonly context: TicketContext,
     private readonly ui: UiDataService,
     @InjectRepository(AiRequest) private readonly requests: Repository<AiRequest>,
-    @InjectThrottlerStorage() private readonly storage: ThrottlerStorage,
+    @Inject(ESCALATED_THROTTLER_STORAGE) private readonly storage: ThrottlerStorage,
     @Optional() @Inject(ESCALATED_OPTIONS) private readonly options: EscalatedModuleOptions = {},
   ) {}
 

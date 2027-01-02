@@ -1,6 +1,15 @@
+import { Controller, Get, Module, UseGuards } from '@nestjs/common';
 import { TestingModule } from '@nestjs/testing';
+import {
+  InjectThrottlerOptions,
+  InjectThrottlerStorage,
+  ThrottlerModule,
+  type ThrottlerModuleOptions,
+  type ThrottlerStorage,
+} from '@nestjs/throttler';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { bootEscalatedModule } from './boot-escalated-module';
+import { GuestThrottleGuard } from '../../src/guards/guest-throttle.guard';
 import { EscalatedSchedulerService } from '../../src/scheduling/escalated-scheduler.service';
 import { AutomationService } from '../../src/services/automation.service';
 import { Automation } from '../../src/entities/automation.entity';
@@ -40,5 +49,41 @@ describe('EscalatedModule boot', () => {
 
     expect(moduleRef.get(NewsletterRendererService)).toBeInstanceOf(NewsletterRendererService);
     expect(moduleRef.get(NewsletterPermissionService)).toBeInstanceOf(NewsletterPermissionService);
+  });
+
+  it("leaves the host's own throttler limits and counters alone", async () => {
+    class Feature {
+      constructor(
+        @InjectThrottlerOptions() readonly options: ThrottlerModuleOptions,
+        @InjectThrottlerStorage() readonly storage: ThrottlerStorage,
+      ) {}
+    }
+    Reflect.decorate([Module({})], Feature);
+
+    // The second is what this module once registered itself.
+    for (const limits of [[{ ttl: 1000, limit: 3 }], [{ ttl: 60000, limit: 100 }]]) {
+      moduleRef = await bootEscalatedModule({
+        host: { imports: [ThrottlerModule.forRoot(limits), Feature] },
+      });
+      const feature = moduleRef.get(Feature);
+      expect(feature.options).toEqual(limits);
+      const guard = moduleRef.get(GuestThrottleGuard, { strict: false });
+      expect((guard as any).storage).not.toBe(feature.storage);
+      await moduleRef.close();
+    }
+  });
+
+  it('lets a host use the exported throttle guard without a throttler module', async () => {
+    @Controller('host')
+    class HostController {
+      @Get()
+      @UseGuards(GuestThrottleGuard)
+      index() {
+        return 'ok';
+      }
+    }
+
+    moduleRef = await bootEscalatedModule({ host: { controllers: [HostController] } });
+    expect(moduleRef.get(HostController)).toBeInstanceOf(HostController);
   });
 });

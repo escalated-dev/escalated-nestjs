@@ -202,7 +202,9 @@ describe('AutomationService', () => {
       expect(replyRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           ticketId: 7,
-          isInternalNote: true,
+          userId: 0,
+          type: 'note',
+          isInternal: true,
           metadata: expect.objectContaining({ system_note: true, automation_id: 11 }),
         }),
       );
