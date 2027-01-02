@@ -24,7 +24,7 @@ import {
 } from '../events/escalated.events';
 import { lifecycleEvent } from '../events/ticket-lifecycle';
 import { WorkflowEngineService } from './workflow-engine.service';
-import { UserId } from '../config/user-id-column';
+import { isStoredUserId, UserId } from '../config/user-id-column';
 
 export interface WorkflowAction {
   type: string;
@@ -59,7 +59,8 @@ export class WorkflowExecutorService {
 
   /**
    * Runs the actions in order and returns those that were carried out: one whose agent,
-   * tag, status or other value cannot be used is skipped.
+   * tag, status or other value cannot be used is skipped, and so is one that would leave
+   * the ticket as it is.
    */
   async execute(ticket: Ticket, actions: WorkflowAction[]): Promise<WorkflowAction[]> {
     const executed: WorkflowAction[] = [];
@@ -103,10 +104,10 @@ export class WorkflowExecutorService {
     return this.tickets!.update(ticket.id, dto, 0, undefined, false);
   }
 
-  private async changePriority(ticket: Ticket, priority: string): Promise<void> {
+  private async changePriority(ticket: Ticket, priority: string): Promise<void | false> {
     const previous = ticket.priority;
+    if (previous === priority) return false;
     await this.ticketRepo.update(ticket.id, { priority });
-    if (previous === priority) return;
     ticket.priority = priority;
     this.eventEmitter.emit(
       ESCALATED_EVENTS.TICKET_PRIORITY_CHANGED,
@@ -116,7 +117,8 @@ export class WorkflowExecutorService {
 
   private async setDepartment(ticket: Ticket, value: string): Promise<void | false> {
     const departmentId = Number(value);
-    if (!Number.isFinite(departmentId)) return false;
+    const previous = ticket.departmentId ?? null;
+    if (!Number.isFinite(departmentId) || previous === departmentId) return false;
     if (this.tickets) {
       // Checks the assignee, who may not have the ticket in the new department, and
       // announces the move.
@@ -124,9 +126,7 @@ export class WorkflowExecutorService {
       Object.assign(ticket, { departmentId, assigneeId: assigneeId ?? null });
       return;
     }
-    const previous = ticket.departmentId ?? null;
     await this.ticketRepo.update(ticket.id, { departmentId });
-    if (previous === departmentId) return;
     ticket.departmentId = departmentId;
     this.eventEmitter.emit(
       ESCALATED_EVENTS.TICKET_DEPARTMENT_CHANGED,
@@ -146,15 +146,14 @@ export class WorkflowExecutorService {
         relations: { tags: true },
       })) ?? ticket;
     const tags = fresh.tags ?? [];
-    if (!tags.some((t) => t.id === tag.id)) {
-      tags.push(tag);
-      fresh.tags = tags;
-      await this.ticketRepo.save(fresh);
-      this.eventEmitter.emit(
-        ESCALATED_EVENTS.TICKET_TAG_ADDED,
-        new TicketTagAddedEvent(fresh, { id: tag.id, name: tag.name, slug: tag.slug }, 0),
-      );
-    }
+    if (tags.some((t) => t.id === tag.id)) return false;
+    tags.push(tag);
+    fresh.tags = tags;
+    await this.ticketRepo.save(fresh);
+    this.eventEmitter.emit(
+      ESCALATED_EVENTS.TICKET_TAG_ADDED,
+      new TicketTagAddedEvent(fresh, { id: tag.id, name: tag.name, slug: tag.slug }, 0),
+    );
   }
 
   private async removeTag(ticket: Ticket, value: string): Promise<void | false> {
@@ -166,7 +165,7 @@ export class WorkflowExecutorService {
         relations: { tags: true },
       })) ?? ticket;
     const before = fresh.tags ?? [];
-    if (!before.some((t) => t.id === tag.id)) return;
+    if (!before.some((t) => t.id === tag.id)) return false;
     fresh.tags = before.filter((t) => t.id !== tag.id);
     await this.ticketRepo.save(fresh);
     this.eventEmitter.emit(
@@ -199,11 +198,12 @@ export class WorkflowExecutorService {
       return false;
     }
     const previousStatusId = ticket.statusId;
-    if (previousStatusId === status.id) return;
+    if (previousStatusId === status.id) return false;
     if (this.tickets) {
       // The normal status-change path: a solved status stamps resolvedAt (which
       // stops SLA), and the status and lifecycle events go out from there.
-      await this.change(ticket, { statusId: status.id });
+      const { resolvedAt, closedAt } = await this.change(ticket, { statusId: status.id });
+      Object.assign(ticket, { statusId: status.id, status, resolvedAt, closedAt });
       return;
     }
     const previousStatus =
@@ -241,6 +241,9 @@ export class WorkflowExecutorService {
       return false;
     }
     const previousAssigneeId = before.assigneeId ?? null;
+    if (previousAssigneeId !== null && isStoredUserId(assigneeId, String(previousAssigneeId))) {
+      return false;
+    }
     if (!this.tickets) await this.ticketRepo.update(ticket.id, { assigneeId });
     await this.activityRepo.save({
       ticketId: ticket.id,
@@ -252,6 +255,7 @@ export class WorkflowExecutorService {
       ESCALATED_EVENTS.TICKET_ASSIGNED,
       new TicketAssignedEvent({ ...ticket, assigneeId }, previousAssigneeId, assigneeId, 0),
     );
+    ticket.assigneeId = assigneeId;
   }
 
   private async addNote(ticket: Ticket, template: string): Promise<void | false> {
@@ -316,7 +320,7 @@ export class WorkflowExecutorService {
     const existing = await this.followerRepo.findOne({
       where: { ticketId: ticket.id, userId },
     });
-    if (existing) return;
+    if (existing) return false;
 
     await this.followerRepo.save({ ticketId: ticket.id, userId });
   }

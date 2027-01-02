@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The customer ticket API answers 422 with the field name for a field that is missing, too long, of the wrong type or not one of the choices, also without a `ValidationPipe` in the host application. It answered 500 or stored the value.
 - Widget, chat and guest forms answer 422 with the field name when a field is missing, too long or not text. They answered 500 or stored the value.
 - A rating by link is refused unless it is a whole number from 1 to 5, like every other rating. Any number was stored before and counted in the averages.
-- The workflow log no longer counts an action that was skipped, such as an assignment to someone who may not have the ticket or a tag that does not exist.
+- The workflow log no longer counts an action that was skipped, such as an assignment to someone who may not have the ticket, a tag that does not exist, or a change to what the ticket already has. Assigning a ticket to the agent who has it no longer sends `ticket.assigned` again.
 - Creating, changing and deleting a skill happen together with its agents or not at all. An agent sent twice is saved once instead of answering 500.
 - Creating an agent, deleting one and replacing their skills happen completely or not at all. A failure halfway could leave an agent without skills or without a capacity record. A skill sent twice is saved once instead of answering 500.
 - The `EscalationRuleContract` migration no longer gives the SLA policy column the text `NULL` as its default when it is rolled back on MariaDB with `type: 'mysql'`, which made the rollback fail.

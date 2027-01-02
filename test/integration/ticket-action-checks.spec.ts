@@ -14,6 +14,7 @@ import {
   Role,
   SideConversation,
   SideConversationReply,
+  Tag,
   Ticket,
   TicketActivity,
   TicketLink,
@@ -205,6 +206,33 @@ describe('checks on ticket actions', () => {
       `${COLLEAGUE} ${statusId}`,
       `Agent ${COLLEAGUE}`,
     ]);
+  });
+
+  it('returns only the workflow actions that changed the ticket', async () => {
+    const target = await ticket();
+    const department = await source
+      .getRepository(Department)
+      .save({ name: 'Third', slug: 'third' });
+    await source.getRepository(Tag).save({ name: 'Seen', slug: 'seen' });
+    const executor = app.get(WorkflowExecutorService, { strict: false });
+    const actions = [
+      { type: 'change_priority', value: 'high' },
+      { type: 'set_department', value: String(department.id) },
+      { type: 'change_status', value: 'closed' },
+      { type: 'assign_agent', value: String(COLLEAGUE) },
+      { type: 'add_tag', value: 'Seen' },
+      { type: 'add_follower', value: String(COLLEAGUE) },
+    ];
+    expect(await executor.execute(target, actions)).toEqual(actions);
+    expect(await executor.execute(target, actions)).toEqual([]);
+    expect(await executor.execute(await fresh(target.id), actions)).toEqual([]);
+
+    const back = [
+      { type: 'change_status', value: 'open' },
+      { type: 'remove_tag', value: 'Seen' },
+    ];
+    expect(await executor.execute(target, [...back, ...back])).toEqual(back);
+    expect((await fresh(target.id)).statusId).toBe(open.id);
   });
 
   it('writes the note of an automation as an internal note', async () => {
