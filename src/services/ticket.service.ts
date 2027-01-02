@@ -448,7 +448,7 @@ export class TicketService {
    * The ticket with its assignee exactly as stored: better-sqlite3 rounds a bigint that a
    * number cannot hold.
    */
-  private async withExactAssignee(ticket: Ticket): Promise<Ticket> {
+  async withExactAssignee(ticket: Ticket): Promise<Ticket> {
     // Other databases return such a bigint as text.
     if (typeof ticket.assigneeId !== 'number' || Number.isSafeInteger(ticket.assigneeId)) {
       return ticket;

@@ -280,6 +280,7 @@ export class WorkflowExecutorService {
       where: { id: ticket.id },
       relations: { status: true, tags: true },
     });
+    if (stored) await this.tickets?.withExactAssignee(stored);
     const fields = ticketConditionMap({ ...ticket, ...stored } as Ticket);
     return this.engine.interpolateVariables(template, fields);
   }
