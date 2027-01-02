@@ -4,6 +4,7 @@ import { DataSource, EntityManager } from 'typeorm';
 import {
   AgentProfile,
   ChatSession,
+  Department,
   EscalationRule,
   KbArticle,
   KbCategory,
@@ -17,6 +18,7 @@ import {
   TicketActivity,
   TicketLink,
   TicketStatus,
+  Workflow,
 } from '../../src/entities';
 import { seedRolesAndPermissions } from '../../src/access/permission-seed';
 import { ESCALATED_EVENTS } from '../../src/events/escalated.events';
@@ -147,6 +149,44 @@ describe('checks on ticket actions', () => {
       }
       await assign(COLLEAGUE);
       expect([way, (await fresh(target.id)).assigneeId]).toEqual([way, COLLEAGUE]);
+    }
+  });
+
+  it('does not start workflows again for what a workflow changed', async () => {
+    const departments = source.getRepository(Department);
+    const first = await departments.save({ name: 'First', slug: 'first' });
+    const second = await departments.save({ name: 'Second', slug: 'second' });
+    const target = await ticket();
+    const workflows = source.getRepository(Workflow);
+    const saved = await workflows.save(
+      [first, second].map((department, position) => ({
+        name: `Move to ${department.name}`,
+        triggerEvent: 'ticket.updated',
+        conditions: { all: [] },
+        position,
+        actions: [
+          { type: 'set_department', value: String(department.id) },
+          { type: 'change_status', value: position ? 'open' : 'closed' },
+          { type: 'change_priority', value: position ? 'low' : 'high' },
+          { type: 'assign_agent', value: String(COLLEAGUE) },
+          { type: 'add_note', value: department.name },
+        ],
+      })) as any[],
+    );
+    try {
+      await app.get(TicketService, { strict: false }).update(target.id, { subject: 'New' }, 1);
+      const notes = () => source.getRepository(Reply).findBy({ ticketId: target.id });
+      for (let i = 0; i < 100 && (await notes()).length < 2; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect((await notes()).map((note) => note.body)).toEqual(['First', 'Second']);
+      expect((await fresh(target.id)).departmentId).toBe(second.id);
+    } finally {
+      await workflows.update(
+        saved.map((workflow) => workflow.id),
+        { isActive: false },
+      );
     }
   });
 

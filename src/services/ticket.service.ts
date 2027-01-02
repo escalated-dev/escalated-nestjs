@@ -445,16 +445,24 @@ export class TicketService {
    * Changes a ticket in one transaction, before the ticket's own row with what
    * `alongside` writes (it gets the assignee that will be set); events go out once it is committed. The checks read the
    * ticket first, so the write is only for the assignee and department they saw.
+   * With `announceUpdate` false only the specific events go out, without `ticket.updated`.
    */
   async update(
     id: number,
     dto: UpdateTicketDto,
     userId: UserId,
     alongside?: (manager: EntityManager, assigneeId?: UserId | null) => Promise<unknown>,
+    announceUpdate = true,
   ): Promise<Ticket> {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        return await this.tryUpdate(id, { ...dto } as UpdateTicketDto, userId, alongside);
+        return await this.tryUpdate(
+          id,
+          { ...dto } as UpdateTicketDto,
+          userId,
+          alongside,
+          announceUpdate,
+        );
       } catch (error) {
         if (!(error instanceof TicketChangedError)) throw error;
       }
@@ -467,6 +475,7 @@ export class TicketService {
     dto: UpdateTicketDto,
     userId: UserId,
     alongside?: (manager: EntityManager, assigneeId?: UserId | null) => Promise<unknown>,
+    announceUpdate = true,
   ): Promise<Ticket> {
     const ticket = await this.findById(id);
     const present = String(ticket.assigneeId ?? '');
@@ -708,7 +717,7 @@ export class TicketService {
       const event = build(fresh);
       if (event) this.eventEmitter.emit(event[0], event[1]);
     }
-    if (Object.keys(changes).length > 0) {
+    if (announceUpdate && Object.keys(changes).length > 0) {
       this.eventEmitter.emit(
         ESCALATED_EVENTS.TICKET_UPDATED,
         new TicketUpdatedEvent(fresh, changes, userId),
