@@ -190,6 +190,23 @@ describe('checks on ticket actions', () => {
     }
   });
 
+  it('fills a workflow note with what the actions before it changed', async () => {
+    const target = await ticket();
+    await app.get(WorkflowExecutorService, { strict: false }).execute(target, [
+      { type: 'assign_agent', value: String(COLLEAGUE) },
+      { type: 'change_status', value: 'closed' },
+      { type: 'add_note', value: '{{assigneeId}} {{statusId}}' },
+      { type: 'insert_canned_reply', value: 'Agent {{assigneeId}}' },
+    ]);
+    const { statusId } = await fresh(target.id);
+    expect(statusId).not.toBe(open.id);
+    const written = await source.getRepository(Reply).findBy({ ticketId: target.id });
+    expect(written.map((reply) => reply.body)).toEqual([
+      `${COLLEAGUE} ${statusId}`,
+      `Agent ${COLLEAGUE}`,
+    ]);
+  });
+
   it('writes the note of an automation as an internal note', async () => {
     const target = await ticket();
     const automations = app.get(AutomationService, { strict: false });
