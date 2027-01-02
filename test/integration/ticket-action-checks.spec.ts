@@ -275,6 +275,16 @@ describe('checks on ticket actions', () => {
     });
   });
 
+  it('leaves a ticket untouched when its assignee is assigned again', async () => {
+    const target = await ticket();
+    const updatedAt = new Date('2026-01-01T00:00:00Z');
+    await source.getRepository(Ticket).update(target.id, { assigneeId: COLLEAGUE, updatedAt });
+    const assign = { type: 'assign_agent', value: String(COLLEAGUE) };
+    const executor = app.get(WorkflowExecutorService, { strict: false });
+    expect(await executor.execute(await fresh(target.id), [assign])).toEqual([]);
+    expect((await fresh(target.id)).updatedAt).toEqual(updatedAt);
+  });
+
   it('fills a workflow note with what the actions before it changed', async () => {
     const target = await ticket();
     await app.get(WorkflowExecutorService, { strict: false }).execute(target, [
