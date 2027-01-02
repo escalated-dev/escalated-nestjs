@@ -19,7 +19,12 @@ import {
 } from '../config/ticket-access';
 import { SlaService } from './sla.service';
 import { pageNumber, positiveInt } from '../config/request-fields';
-import { comparableUserId, userKeyType, type UserId } from '../config/user-id-column';
+import {
+  comparableUserId,
+  isStoredUserId,
+  userKeyType,
+  type UserId,
+} from '../config/user-id-column';
 import { accessFeatureEnabled } from '../access/access-features';
 import { Ticket } from '../entities/ticket.entity';
 import type { InboundRouteResult } from './email/inbound-router.service';
@@ -419,8 +424,8 @@ export class TicketService {
   /**
    * Gives a ticket to an agent for an automation or a workflow, which announce it
    * themselves. Checked and written against the same assignee and department, and again
-   * when either changed in between. Returns the ticket as it was, or null when the agent
-   * may not have it.
+   * when either changed in between. Nothing is written when the agent already has it.
+   * Returns the ticket as it was, or null when the agent may not have it.
    */
   async assignChecked(id: number, agentId: UserId): Promise<Ticket | null> {
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -429,6 +434,9 @@ export class TicketService {
       const stored = await this.storedAssignee(ticket);
       if (stored !== null) ticket.assigneeId = stored;
       if (!(await this.canTake(ticket, agentId, undefined, undefined, true))) return null;
+      if (ticket.assigneeId != null && isStoredUserId(agentId, String(ticket.assigneeId))) {
+        return ticket;
+      }
       const checked = {
         id,
         assigneeId: ticket.assigneeId ?? IsNull(),
