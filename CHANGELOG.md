@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Workflows that undo each other, such as one that closes a ticket and one that reopens it, no longer go on without end. What a workflow changes can start other workflows, but each runs once for a ticket in such a chain, and the workflows of one event finish before those it leads to start. A department change made by a workflow also sends `ticket.updated`.
 - With `ESCALATED_USER_KEY_TYPE=bigint` on better-sqlite3, a ticket whose assignee ID is above 2^53 can be changed and reassigned. It answered 409.
-- The workflow log is completed when a workflow moves the ticket to a department that the agent who started it cannot see.
+- A workflow carries out all its actions, and its log is completed, also when it moves the ticket to a department that the agent who started it cannot see.
 - A workflow that moves a ticket to another department unassigns an agent who may not have the ticket there, as every other move does.
 - The `add_note` action of a workflow fills its `{{field}}` placeholders, as documented. It wrote them as they are. Notes and canned replies show the values that earlier actions of the workflow set, and also take the field names that conditions use, such as `{{status}}` and `{{assigned_to}}`.
 - The SAML and JWT sign-in routes answer 403 to a response or token that is not text. They answered 500.
