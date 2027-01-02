@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.23] - 2027-01-01
+
 ### Security
 
 - A customer who creates a ticket through the JSON API can no longer set its status, assignee, tags or contact.
