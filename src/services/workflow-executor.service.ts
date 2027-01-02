@@ -256,7 +256,7 @@ export class WorkflowExecutorService {
 
   private async addNote(ticket: Ticket, template: string): Promise<void | false> {
     if (!template) return false;
-    const body = this.interpolate(ticket, template);
+    const body = await this.interpolate(ticket, template);
     await this.replyRepo.save({
       ticketId: ticket.id,
       userId: 0,
@@ -267,12 +267,13 @@ export class WorkflowExecutorService {
   }
 
   /**
-   * `{{field}}` placeholders replaced with the ticket's values. Unknown ones stay as
-   * they are, so the reader can see the gap.
+   * `{{field}}` placeholders replaced with the ticket's values, as the actions before
+   * left them. Unknown ones stay as they are, so the reader can see the gap.
    */
-  private interpolate(ticket: Ticket, template: string): string {
+  private async interpolate(ticket: Ticket, template: string): Promise<string> {
     const ticketMap: Record<string, string> = {};
-    const raw = ticket as unknown as Record<string, unknown>;
+    const stored = await this.ticketRepo.findOne({ where: { id: ticket.id } });
+    const raw = { ...ticket, ...stored } as unknown as Record<string, unknown>;
     for (const key of Object.keys(raw)) {
       const v = raw[key];
       if (v === null || v === undefined) continue;
@@ -288,7 +289,7 @@ export class WorkflowExecutorService {
    */
   private async insertCannedReply(ticket: Ticket, template: string): Promise<void | false> {
     if (!template) return false;
-    const body = this.interpolate(ticket, template);
+    const body = await this.interpolate(ticket, template);
     await this.replyRepo.save({
       ticketId: ticket.id,
       userId: 0,

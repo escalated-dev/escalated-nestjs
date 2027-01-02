@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A status or department change made by a workflow no longer sends `ticket.updated`, which started the workflows on that event again, without end when two of them disagree. `ticket.status_changed` and `ticket.department_changed` are still sent.
 - A workflow that moves a ticket to another department unassigns an agent who may not have the ticket there, as every other move does.
-- The `add_note` action of a workflow fills its `{{field}}` placeholders, as documented. It wrote them as they are.
+- The `add_note` action of a workflow fills its `{{field}}` placeholders, as documented. It wrote them as they are. Notes and canned replies show the values that earlier actions of the workflow set.
 - The SAML and JWT sign-in routes answer 403 to a response or token that is not text. They answered 500.
 - Ticket and knowledge base lists and searches ignore a page, search or category in the address that is not usable. They answered 500.
 - The customer ticket API answers 422 with the field name for a field that is missing, too long, of the wrong type or not one of the choices, also without a `ValidationPipe` in the host application. It answered 500 or stored the value.
