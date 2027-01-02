@@ -430,13 +430,14 @@ describe('configurable ticket access over HTTP', () => {
       });
     });
 
-    it('completes the log of a workflow that moves a ticket out of sight', async () => {
+    it('carries out and logs a whole workflow that moves a ticket out of sight', async () => {
       const actor = await access.resolveUser(OWN_AGENT);
       const workflows = source.getRepository(Workflow);
       const move = { type: 'set_department', value: String(hidden.departmentId) };
+      const raise = { type: 'change_priority', value: 'urgent' };
       for (const [actions, errorMessage] of [
-        [[move], null],
-        [[move, { type: 'nonsense' }], 'Unknown workflow action: nonsense'],
+        [[move, raise], null],
+        [[move, raise, { type: 'nonsense' }], 'Unknown workflow action: nonsense'],
       ] as const) {
         const target = await inOwn();
         const workflow = await workflows.save({
@@ -452,12 +453,15 @@ describe('configurable ticket access over HTTP', () => {
         } finally {
           await workflows.update(workflow.id, { isActive: false });
         }
-        expect((await fresh(target.id)).departmentId).toBe(hidden.departmentId);
+        expect(await fresh(target.id)).toMatchObject({
+          departmentId: hidden.departmentId,
+          priority: 'urgent',
+        });
         const log = await source
           .getRepository(WorkflowLog)
           .findOneByOrFail({ workflow: { id: workflow.id }, ticket: { id: target.id } });
         await source.getRepository(WorkflowLog).delete(log.id);
-        expect(log).toMatchObject({ actionsExecutedRaw: [move], errorMessage });
+        expect(log).toMatchObject({ actionsExecutedRaw: [move, raise], errorMessage });
         expect(log.completedAt).not.toBeNull();
       }
     });
