@@ -14,7 +14,7 @@ import { isSolvedStatus } from '../../entities/status-category';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { numberField } from '../../config/request-fields';
+import { MAX_TEXT, isTooLong, lengthLimit, numberField } from '../../config/request-fields';
 import { ESCALATED_OPTIONS, type EscalatedModuleOptions } from '../../config/escalated.config';
 import { widgetDepartmentId } from '../../controllers/widget/widget-input';
 import { SatisfactionRating } from '../../entities/satisfaction-rating.entity';
@@ -45,9 +45,9 @@ function required(body: any, key: string, label: string, max: number): string {
   if (typeof value !== 'string' || !value.trim()) {
     throw new UiValidationException({ [key]: `The ${label} field is required.` });
   }
-  if (value.length > max) {
+  if (isTooLong(value, max)) {
     throw new UiValidationException({
-      [key]: `The ${label} may not be greater than ${max} characters.`,
+      [key]: `The ${label} may not be greater than ${lengthLimit(max)}.`,
     });
   }
   return value.trim();
@@ -104,7 +104,7 @@ export class GuestUiController {
       throw new UiValidationException({ guest_email: 'Enter a valid email address.' });
     }
     const subject = required(body, 'subject', 'subject', 255);
-    const description = required(body, 'description', 'description', 65535);
+    const description = required(body, 'description', 'description', MAX_TEXT);
     const priority = body?.priority == null || body.priority === '' ? 'medium' : body.priority;
     if (!GUEST_PRIORITIES.includes(priority)) {
       throw new UiValidationException({ priority: 'The selected priority is invalid.' });
@@ -174,7 +174,7 @@ export class GuestUiController {
   ) {
     privateGuestResponse(res);
     const ticket = await this.granted(token);
-    const text = required(body, 'body', 'reply', 65535);
+    const text = required(body, 'body', 'reply', MAX_TEXT);
     if (isSolvedStatus(ticket.status)) {
       return this.toTicket(token, { error: 'This ticket is closed.' });
     }
