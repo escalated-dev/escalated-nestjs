@@ -81,6 +81,9 @@ The shared event vocabulary: `ticket.created`, `ticket.updated`,
 (internal notes), `sla.warning`, `sla.breached`, `chat.started`,
 `chat.assigned`, `chat.transferred`, `chat.message`, `chat.ended`.
 
+What a workflow changes sends these events too, so one workflow can start another.
+In such a chain each workflow runs once for a ticket.
+
 ## Conditions
 
 Fields: `status` (status slug), `priority`, `ticket_type`, `channel`,

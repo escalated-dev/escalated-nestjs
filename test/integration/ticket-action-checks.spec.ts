@@ -153,42 +153,126 @@ describe('checks on ticket actions', () => {
     }
   });
 
-  it('does not start workflows again for what a workflow changed', async () => {
-    const departments = source.getRepository(Department);
-    const first = await departments.save({ name: 'First', slug: 'first' });
-    const second = await departments.save({ name: 'Second', slug: 'second' });
-    const target = await ticket();
-    const workflows = source.getRepository(Workflow);
-    const saved = await workflows.save(
-      [first, second].map((department, position) => ({
-        name: `Move to ${department.name}`,
-        triggerEvent: 'ticket.updated',
-        conditions: { all: [] },
-        position,
-        actions: [
-          { type: 'set_department', value: String(department.id) },
-          { type: 'change_status', value: position ? 'open' : 'closed' },
-          { type: 'change_priority', value: position ? 'low' : 'high' },
-          { type: 'assign_agent', value: String(COLLEAGUE) },
-          { type: 'add_note', value: department.name },
-        ],
-      })) as any[],
-    );
-    try {
-      await app.get(TicketService, { strict: false }).update(target.id, { subject: 'New' }, 1);
-      const notes = () => source.getRepository(Reply).findBy({ ticketId: target.id });
-      for (let i = 0; i < 100 && (await notes()).length < 2; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      expect((await notes()).map((note) => note.body)).toEqual(['First', 'Second']);
-      expect((await fresh(target.id)).departmentId).toBe(second.id);
-    } finally {
-      await workflows.update(
-        saved.map((workflow) => workflow.id),
-        { isActive: false },
+  describe('a chain of workflows', () => {
+    const department = (slug: string) =>
+      source.getRepository(Department).save({ name: slug, slug });
+    const when = (status: string) => ({
+      all: [{ field: 'status', operator: 'equals', value: status }],
+    });
+
+    /** Applies `change` with the workflows active, and returns the notes they wrote, sorted. */
+    const notesAfter = async (
+      target: Ticket,
+      change: object,
+      defined: Array<Record<string, unknown>>,
+    ) => {
+      const workflows = source.getRepository(Workflow);
+      const saved = await workflows.save(
+        defined.map((fields, position) => ({
+          name: `Chain ${position}`,
+          conditions: {},
+          position,
+          ...fields,
+        })) as any[],
       );
-    }
+      const notes = async () =>
+        (await source.getRepository(Reply).findBy({ ticketId: target.id }))
+          .map((note) => note.body)
+          .sort();
+      try {
+        await app.get(TicketService, { strict: false }).update(target.id, change as any, 1);
+        for (let i = 0; i < 100 && (await notes()).length < defined.length; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return await notes();
+      } finally {
+        await workflows.update(
+          saved.map((workflow) => workflow.id),
+          { isActive: false },
+        );
+      }
+    };
+    const note = (value: string) => ({ type: 'add_note', value });
+
+    it('runs two workflows on ticket.updated that disagree once each', async () => {
+      const target = await ticket();
+      const [first, second] = [await department('first'), await department('second')];
+      const change = (id: number, status: string, priority: string) => [
+        { type: 'set_department', value: String(id) },
+        { type: 'change_status', value: status },
+        { type: 'change_priority', value: priority },
+        { type: 'assign_agent', value: String(COLLEAGUE) },
+      ];
+      const notes = await notesAfter(target, { subject: 'New' }, [
+        {
+          triggerEvent: 'ticket.updated',
+          actions: [...change(first.id, 'closed', 'high'), note('a')],
+        },
+        {
+          triggerEvent: 'ticket.updated',
+          actions: [...change(second.id, 'open', 'low'), note('b')],
+        },
+      ]);
+      expect(notes).toEqual(['a', 'b']);
+      expect((await fresh(target.id)).departmentId).toBe(second.id);
+    });
+
+    it('ends when workflows close and reopen a ticket in turn', async () => {
+      const target = await ticket();
+      const closed = await source.getRepository(TicketStatus).findOneByOrFail({ slug: 'closed' });
+      await source.getRepository(Ticket).update(target.id, { statusId: closed.id });
+      const triggerEvent = 'ticket.status_changed';
+      const notes = await notesAfter(target, { statusId: open.id }, [
+        {
+          triggerEvent,
+          conditions: when('open'),
+          actions: [{ type: 'change_status', value: 'closed' }, note('a')],
+        },
+        {
+          triggerEvent,
+          conditions: when('open'),
+          actions: [{ type: 'change_status', value: 'open' }, note('b')],
+        },
+      ]);
+      expect(notes).toEqual(['a', 'b']);
+      expect((await fresh(target.id)).statusId).toBe(open.id);
+    });
+
+    it('ends when workflows move a ticket to and fro', async () => {
+      const target = await ticket();
+      const ids = [];
+      for (const slug of ['to', 'fro', 'start']) ids.push((await department(slug)).id);
+      const notes = await notesAfter(
+        target,
+        { departmentId: ids[2] },
+        ['a', 'b'].map((name, i) => ({
+          triggerEvent: 'ticket.department_changed',
+          actions: [{ type: 'set_department', value: String(ids[i]) }, note(name)],
+        })),
+      );
+      expect(notes).toEqual(['a', 'b']);
+      expect((await fresh(target.id)).departmentId).toBe(ids[1]);
+    });
+
+    it('lets a workflow start another one', async () => {
+      const target = await ticket();
+      const notes = await notesAfter(target, { subject: 'New' }, [
+        {
+          triggerEvent: 'ticket.updated',
+          conditions: when('open'),
+          actions: [{ type: 'change_status', value: 'closed' }, note('closed it')],
+        },
+        // Does not match the first change, only the one of the workflow.
+        {
+          triggerEvent: 'ticket.updated',
+          conditions: when('closed'),
+          actions: [note('saw the update')],
+        },
+        { triggerEvent: 'ticket.closed', actions: [note('saw it close')] },
+      ]);
+      expect(notes).toEqual(['closed it', 'saw it close', 'saw the update']);
+    });
   });
 
   it('fills a workflow note with what the actions before it changed', async () => {

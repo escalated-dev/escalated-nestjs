@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
@@ -9,6 +10,12 @@ import { aliasesOf, canonicalEvent } from '../events/event-names';
 import { WorkflowExecutorService, type WorkflowAction } from './workflow-executor.service';
 
 /**
+ * The workflows that ran, per ticket, since the event that started the first of them. What
+ * a workflow changes sends events too: the listeners of those events run in this context.
+ */
+const chain = new AsyncLocalStorage<Set<string>>();
+
+/**
  * Orchestrates evaluation + execution of Workflows for a given trigger
  * event. For each active Workflow matching the trigger (in `position` order),
  * evaluates conditions via WorkflowEngineService and, if matched, dispatches
@@ -17,6 +24,9 @@ import { WorkflowExecutorService, type WorkflowAction } from './workflow-executo
  *
  * Executor errors are caught so one misbehaving workflow doesn't block the
  * rest — the failure is stamped on its log row.
+ *
+ * A workflow can start others with what it changes, but each runs once for a ticket
+ * in such a chain, so workflows that undo each other come to an end.
  */
 @Injectable()
 export class WorkflowRunnerService {
@@ -31,6 +41,13 @@ export class WorkflowRunnerService {
   ) {}
 
   async runForEvent(event: string, ticket: Ticket): Promise<void> {
+    const ran = chain.getStore();
+    if (ran) return this.run(event, ticket, ran);
+    const started = new Set<string>();
+    return chain.run(started, () => this.run(event, ticket, started));
+  }
+
+  private async run(event: string, ticket: Ticket, ran: Set<string>): Promise<void> {
     const triggerEvent = canonicalEvent(event);
     // Workflows saved with a legacy trigger name (`ticket.replied`, ...) still run.
     const workflows = await this.workflowRepo.find({
@@ -45,6 +62,14 @@ export class WorkflowRunnerService {
     for (const wf of workflows) {
       const startedAt = new Date();
       const matched = this.engine.evaluateConditions(wf.conditions as any, conditionMap);
+      if (matched) {
+        const run = `${wf.id}:${ticket.id}`;
+        if (ran.has(run)) {
+          if (wf.stopOnMatch) break;
+          continue;
+        }
+        ran.add(run);
+      }
       const log = await this.logRepo.save({
         workflow: { id: wf.id },
         ticket: { id: ticket.id },
