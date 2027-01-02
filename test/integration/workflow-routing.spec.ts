@@ -145,9 +145,11 @@ describe('integration: TicketService.create → Workflow routing', () => {
       where: { triggerEvent: In(['ticket.created']), isActive: true },
       order: { position: 'ASC' },
     });
-    expect(executorMock.execute).toHaveBeenCalledWith(expect.objectContaining({ id: 10 }), [
-      { type: 'assign_agent', value: '5' },
-    ]);
+    expect(executorMock.execute).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 10 }),
+      [{ type: 'assign_agent', value: '5' }],
+      [],
+    );
     expect(logRepo.save).toHaveBeenCalledWith(expect.objectContaining({ conditionsMatched: true }));
   });
 
