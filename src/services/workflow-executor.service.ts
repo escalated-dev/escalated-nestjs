@@ -60,10 +60,14 @@ export class WorkflowExecutorService {
   /**
    * Runs the actions in order and returns those that were carried out: one whose agent,
    * tag, status or other value cannot be used is skipped, and so is one that would leave
-   * the ticket as it is.
+   * the ticket as it is. `executed` is filled on the way, for a caller that wants to know
+   * what was done before an action failed.
    */
-  async execute(ticket: Ticket, actions: WorkflowAction[]): Promise<WorkflowAction[]> {
-    const executed: WorkflowAction[] = [];
+  async execute(
+    ticket: Ticket,
+    actions: WorkflowAction[],
+    executed: WorkflowAction[] = [],
+  ): Promise<WorkflowAction[]> {
     for (const action of actions) {
       if ((await this.dispatch(ticket, action)) !== false) executed.push(action);
     }

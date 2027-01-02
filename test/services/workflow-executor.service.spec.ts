@@ -258,6 +258,16 @@ describe('WorkflowExecutorService', () => {
     });
   });
 
+  it('tells what was done before an action failed', async () => {
+    const ticket = buildTicket({ id: 10 }) as unknown as Ticket;
+    const note = { type: 'add_note', value: 'Done' };
+    const done: unknown[] = [];
+    await expect(
+      executor.execute(ticket, [note, { type: 'nonsense' }, note], done as any),
+    ).rejects.toThrow('Unknown workflow action');
+    expect(done).toEqual([note]);
+  });
+
   it('fills the placeholders of a note', async () => {
     const ticket = buildTicket({ id: 10, subject: 'My laptop' }) as unknown as Ticket;
     await executor.execute(ticket, [{ type: 'add_note', value: '{{subject}}: {{other}}' }]);
