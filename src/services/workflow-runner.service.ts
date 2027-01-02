@@ -6,7 +6,7 @@ import { TicketAccess } from '../config/ticket-access';
 import { Workflow } from '../entities/workflow.entity';
 import { WorkflowLog } from '../entities/workflow-log.entity';
 import { Ticket } from '../entities/ticket.entity';
-import { WorkflowEngineService, type ConditionMap } from './workflow-engine.service';
+import { WorkflowEngineService, ticketConditionMap } from './workflow-engine.service';
 import { aliasesOf, canonicalEvent } from '../events/event-names';
 import { WorkflowExecutorService, type WorkflowAction } from './workflow-executor.service';
 
@@ -59,7 +59,7 @@ export class WorkflowRunnerService {
     if (workflows.length === 0) return;
 
     const current = await this.withRelations(ticket);
-    const conditionMap = this.ticketToConditionMap(current);
+    const conditionMap = ticketConditionMap(current);
 
     for (const wf of workflows) {
       const startedAt = new Date();
@@ -122,42 +122,5 @@ export class WorkflowRunnerService {
       relations: { status: true, tags: true },
     });
     return loaded ?? ticket;
-  }
-
-  /**
-   * Flattens a ticket into the map the condition evaluator reads: scalar
-   * columns as strings (camelCase, with the contract's snake_case fields
-   * aliased by the engine), plus `status` (the status slug), `assigned_to`,
-   * `tags` (tag names and slugs) and `hours_since_created`/`_updated`.
-   */
-  private ticketToConditionMap(ticket: Ticket): ConditionMap {
-    const map: ConditionMap = {};
-    const source = ticket as unknown as Record<string, unknown>;
-    for (const key of Object.keys(source)) {
-      const val = source[key];
-      if (val === null || val === undefined) {
-        map[key] = '';
-      } else if (val instanceof Date) {
-        map[key] = val.toISOString();
-      } else if (typeof val === 'object') {
-        // Relations are mapped below.
-        continue;
-      } else {
-        map[key] = String(val);
-      }
-    }
-    const status = ticket.status as { slug?: string } | undefined;
-    map.status = status?.slug ?? '';
-    map.assigned_to = ticket.assigneeId == null ? '' : String(ticket.assigneeId);
-    const tags = Array.isArray(ticket.tags) ? ticket.tags : [];
-    map.tags = [
-      ...new Set(tags.flatMap((tag) => [tag.name, tag.slug].filter(Boolean) as string[])),
-    ];
-    const now = Date.now();
-    const hoursSince = (value: unknown) =>
-      value ? String(Math.floor((now - new Date(value as string).getTime()) / 3600000)) : '';
-    map.hours_since_created = hoursSince(ticket.createdAt);
-    map.hours_since_updated = hoursSince(ticket.updatedAt);
-    return map;
   }
 }
