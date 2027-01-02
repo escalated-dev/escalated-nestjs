@@ -54,7 +54,10 @@ export class WorkflowRunnerService {
   async runForEvent(event: string, ticket: Ticket): Promise<void> {
     const current = chain.getStore() ?? { ran: new Set(), waiting: [], running: false };
     current.waiting.push([event, ticket]);
-    if (!current.running) await chain.run(current, () => this.runWaiting(current));
+    if (current.running) return;
+    const work = () => chain.run(current, () => this.runWaiting(current));
+    // Workflows are not limited to the tickets that the agent who set them off can see.
+    await (this.access ? this.access.withActor(null, work) : work());
   }
 
   private async runWaiting(current: Chain): Promise<void> {
@@ -106,27 +109,23 @@ export class WorkflowRunnerService {
         const actionsExecutedRaw = executed as unknown as Array<Record<string, any>>;
         try {
           await this.executor.execute(current, wf.actions as unknown as WorkflowAction[], executed);
-          await this.finish(log, { actionsExecutedRaw });
+          await this.logRepo.update(
+            { id: (log as WorkflowLog).id },
+            { actionsExecutedRaw, completedAt: new Date() },
+          );
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           this.logger.error(
             `Workflow #${wf.id} (${wf.name}) failed on ticket #${ticket.id}: ${msg}`,
           );
-          await this.finish(log, { actionsExecutedRaw, errorMessage: msg });
+          await this.logRepo.update(
+            { id: (log as WorkflowLog).id },
+            { actionsExecutedRaw, errorMessage: msg, completedAt: new Date() },
+          );
         }
         if (wf.stopOnMatch) break;
       }
     }
-  }
-
-  /**
-   * Completes a log row, also when the workflow moved the ticket out of sight of the
-   * agent whose change started it.
-   */
-  private async finish(log: Pick<WorkflowLog, 'id'>, result: Partial<WorkflowLog>): Promise<void> {
-    const write = () =>
-      this.logRepo.update({ id: log.id }, { ...result, completedAt: new Date() } as object);
-    await (this.access ? this.access.withActor(null, write) : write());
   }
 
   /**

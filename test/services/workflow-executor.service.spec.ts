@@ -70,6 +70,15 @@ describe('WorkflowExecutorService', () => {
       await executor.execute(ticket, [{ type: 'change_priority', value: 'urgent' }]);
       expect(ticketRepo.update).toHaveBeenCalledWith(10, { priority: 'urgent' });
     });
+
+    it('neither announces nor counts a change that reached no ticket', async () => {
+      const ticket = buildTicket({ id: 10, priority: 'medium' }) as unknown as Ticket;
+      ticketRepo.update.mockResolvedValue({ affected: 0 });
+      const action = { type: 'change_priority', value: 'urgent' };
+      expect(await executor.execute(ticket, [action])).toEqual([]);
+      expect(ticket.priority).toBe('medium');
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
   });
 
   describe('add_tag', () => {

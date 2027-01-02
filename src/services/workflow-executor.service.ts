@@ -102,7 +102,8 @@ export class WorkflowExecutorService {
   private async changePriority(ticket: Ticket, priority: string): Promise<void | false> {
     const previous = ticket.priority;
     if (previous === priority) return false;
-    await this.ticketRepo.update(ticket.id, { priority });
+    const { affected } = await this.ticketRepo.update(ticket.id, { priority });
+    if (affected === 0) return false;
     ticket.priority = priority;
     this.eventEmitter.emit(
       ESCALATED_EVENTS.TICKET_PRIORITY_CHANGED,
