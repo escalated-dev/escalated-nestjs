@@ -19,7 +19,7 @@ import {
 } from '../config/ticket-access';
 import { SlaService } from './sla.service';
 import { pageNumber, positiveInt } from '../config/request-fields';
-import { comparableUserId, type UserId } from '../config/user-id-column';
+import { comparableUserId, userKeyType, type UserId } from '../config/user-id-column';
 import { accessFeatureEnabled } from '../access/access-features';
 import { Ticket } from '../entities/ticket.entity';
 import type { InboundRouteResult } from './email/inbound-router.service';
@@ -425,9 +425,10 @@ export class TicketService {
   async assignChecked(id: number, agentId: UserId): Promise<Ticket | null> {
     for (let attempt = 0; attempt < 3; attempt++) {
       const ticket = await this.unscoped(() => this.ticketRepo.findOne({ where: { id } }));
-      if (!ticket || !(await this.canTake(ticket, agentId, undefined, undefined, true))) {
-        return null;
-      }
+      if (!ticket) return null;
+      const stored = await this.storedAssignee(ticket);
+      if (stored !== null) ticket.assigneeId = stored;
+      if (!(await this.canTake(ticket, agentId, undefined, undefined, true))) return null;
       const checked = {
         id,
         assigneeId: ticket.assigneeId ?? IsNull(),
@@ -439,6 +440,24 @@ export class TicketService {
       if (affected !== 0) return ticket;
     }
     throw new ConflictException('This ticket was changed in the meantime. Try again.');
+  }
+
+  /**
+   * The assignee as stored, when a number cannot hold it: better-sqlite3 rounds a bigint.
+   * Otherwise null.
+   */
+  private async storedAssignee({ id }: Ticket): Promise<string | null> {
+    if (userKeyType() !== 'bigint') return null;
+    const type = this.ticketRepo.manager.connection.options.type;
+    const text = /mysql|mariadb/.test(type) ? 'CHAR' : 'VARCHAR(255)';
+    const row = await this.unscoped(() =>
+      this.ticketRepo
+        .createQueryBuilder('ticket')
+        .select(`CAST(ticket.assigneeId AS ${text})`, 'assignee')
+        .where('ticket.id = :id', { id })
+        .getRawOne<{ assignee: string | null }>(),
+    );
+    return row?.assignee ?? null;
   }
 
   /**
