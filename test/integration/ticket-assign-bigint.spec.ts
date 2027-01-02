@@ -3,7 +3,7 @@ process.env.ESCALATED_USER_KEY_TYPE = 'bigint';
 
 import type { TestingModule } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
-import { Department, Ticket, TicketActivity } from '../../src/entities';
+import { Department, Reply, Ticket, TicketActivity } from '../../src/entities';
 import { TicketService } from '../../src/services/ticket.service';
 import { WorkflowExecutorService } from '../../src/services/workflow-executor.service';
 import { bootEscalatedModule } from './boot-escalated-module';
@@ -68,5 +68,15 @@ describe('a ticket whose assignee ID a number cannot hold', () => {
 
     await tickets.update(id, { assigneeId: NEXT } as any, '1');
     expect(await assignee()).toBe(NEXT);
+  });
+
+  it('shows that ID in a workflow note', async () => {
+    const executor = nest.get(WorkflowExecutorService, { strict: false });
+    await executor.execute(await stored(), [
+      { type: 'add_note', value: '{{assigned_to}}' },
+      { type: 'insert_canned_reply', value: '{{assigneeId}}' },
+    ]);
+    const written = await source.getRepository(Reply).find();
+    expect(written.map((reply) => reply.body)).toEqual([USER, USER]);
   });
 });
