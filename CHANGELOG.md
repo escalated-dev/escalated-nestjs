@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Workflows that undo each other, such as one that closes a ticket and one that reopens it, no longer go on without end. What a workflow changes can start other workflows, but each runs once for a ticket in such a chain. A department change made by a workflow also sends `ticket.updated`.
+- Workflows that undo each other, such as one that closes a ticket and one that reopens it, no longer go on without end. What a workflow changes can start other workflows, but each runs once for a ticket in such a chain, and the workflows of one event finish before those it leads to start. A department change made by a workflow also sends `ticket.updated`.
 - With `ESCALATED_USER_KEY_TYPE=bigint` on better-sqlite3, automations and workflows can reassign a ticket whose assignee ID is above 2^53.
 - The workflow log is completed when a workflow moves the ticket to a department that the agent who started it cannot see.
 - A workflow that moves a ticket to another department unassigns an agent who may not have the ticket there, as every other move does.

@@ -218,6 +218,30 @@ describe('checks on ticket actions', () => {
       expect((await fresh(target.id)).departmentId).toBe(second.id);
     });
 
+    it('finishes the workflows of an event before those it leads to', async () => {
+      const target = await ticket();
+      const { id } = await department('ordered');
+      const tickets = app.get(TicketService, { strict: false });
+      const assign = tickets.assignChecked.bind(tickets);
+      const slow = jest.spyOn(tickets, 'assignChecked').mockImplementationOnce(async (...args) => {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        return assign(...args);
+      });
+      const notes = await notesAfter(target, { subject: 'New' }, [
+        {
+          triggerEvent: 'ticket.updated',
+          actions: [
+            { type: 'set_department', value: String(id) },
+            { type: 'assign_agent', value: String(COLLEAGUE) },
+            note('assigned'),
+          ],
+        },
+        { triggerEvent: 'ticket.updated', actions: [note('for {{assigned_to}}')] },
+      ]);
+      slow.mockRestore();
+      expect(notes).toEqual(['assigned', `for ${COLLEAGUE}`]);
+    });
+
     it('ends when workflows close and reopen a ticket in turn', async () => {
       const target = await ticket();
       const closed = await source.getRepository(TicketStatus).findOneByOrFail({ slug: 'closed' });
