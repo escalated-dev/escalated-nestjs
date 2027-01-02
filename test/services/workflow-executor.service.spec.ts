@@ -277,6 +277,14 @@ describe('WorkflowExecutorService', () => {
     expect(done).toEqual([note]);
   });
 
+  it.each(['add_note', 'insert_canned_reply'])('skips %s without text', async (type) => {
+    const ticket = buildTicket({ id: 10, assigneeId: null }) as unknown as Ticket;
+    for (const value of ['', ' ', '{{assigned_to}} {{status}}']) {
+      expect(await executor.execute(ticket, [{ type, value }])).toEqual([]);
+    }
+    expect(replyRepo.save).not.toHaveBeenCalled();
+  });
+
   it('fills the placeholders of a note', async () => {
     const ticket = buildTicket({ id: 10, subject: 'My laptop' }) as unknown as Ticket;
     await executor.execute(ticket, [{ type: 'add_note', value: '{{subject}}: {{other}}' }]);
