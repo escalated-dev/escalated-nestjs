@@ -37,7 +37,8 @@ export function widgetTicketFields(body: any) {
   const name = widgetText(body, 'name', 255);
   const subject = required('subject', 500);
   const description = required('description', MAX_TEXT);
-  const priority = body?.priority || 'medium';
+  const sent = body?.priority ?? '';
+  const priority = sent === '' ? 'medium' : sent;
   if (!TICKET_PRIORITIES.includes(priority)) {
     throw widgetValidationError('priority', 'The selected priority is invalid.');
   }

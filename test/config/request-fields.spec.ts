@@ -19,3 +19,12 @@ describe('text limits', () => {
     expect(() => read({ subject, description: '語'.repeat(30000) })).toThrow(/65535 bytes/);
   });
 });
+
+it('gives a widget ticket the default priority only when none was sent', () => {
+  const read = (priority?: unknown) =>
+    widgetTicketFields({ subject: 'x', description: 'x', priority }).priority;
+  expect([undefined, null, ''].map(read)).toEqual(['medium', 'medium', 'medium']);
+  for (const priority of [false, 0]) {
+    expect(() => read(priority)).toThrow('The selected priority is invalid.');
+  }
+});
